@@ -51,6 +51,14 @@ export interface DailyQuestState {
   claimedIds: string[];
 }
 
+export interface CustomLesson {
+  id: string;
+  title: string;
+  description: string;
+  createdAt: string;
+  words: VocabEntry[];
+}
+
 export interface UserProfile {
   id: string;
   username: string;
@@ -71,6 +79,7 @@ export interface UserProfile {
   progress: Record<number, WordProgress>;
   history: Record<string, DailyActivity>;
   quests: DailyQuestState;
+  customLessons?: CustomLesson[];
 }
 
 export interface StorageAdapter {
@@ -84,4 +93,4 @@ export interface StorageAdapter {
   importUserJson(rawJson: string): Promise<UserProfile>;
 }
 
-export type AppTab = 'home' | 'flashcard' | 'quiz' | 'typing' | 'explorer' | 'profile';
+export type AppTab = 'home' | 'flashcard' | 'quiz' | 'typing' | 'lessons' | 'explorer' | 'profile';

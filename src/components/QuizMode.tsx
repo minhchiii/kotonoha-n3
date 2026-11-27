@@ -18,6 +18,7 @@ interface Question {
 
 interface Props {
   vocab: VocabEntry[];
+  distractorPool?: VocabEntry[];
   user: UserProfile;
   initialTopic?: TopicId | 'all';
   initialMinFreq?: number;
@@ -36,6 +37,7 @@ function shuffle<T>(arr: T[]): T[] {
 
 function buildQuestionSet(
   vocab: VocabEntry[],
+  distractorSource: VocabEntry[],
   format: QuizFormat,
   topic: TopicId | 'all',
   minFreq: number,
@@ -46,7 +48,7 @@ function buildQuestionSet(
     if (v.frequency < minFreq) return false;
     return true;
   });
-  if (pool.length < 6) {
+  if (pool.length === 0) {
     pool = vocab;
   }
 
@@ -64,9 +66,9 @@ function buildQuestionSet(
       kind = format;
     }
 
-    // Pick plausible distractors of similar length
+    // Pick plausible distractors of similar length from full pool
     const distractors = shuffle(
-      vocab.filter(
+      distractorSource.filter(
         (v) =>
           v.id !== entry.id &&
           v.reading !== entry.reading &&
@@ -116,17 +118,19 @@ function buildQuestionSet(
 
 export const QuizMode: React.FC<Props> = ({
   vocab,
+  distractorPool,
   user,
   initialTopic = 'all',
   initialMinFreq = 3,
   onRateWord,
   onComboChange,
 }) => {
+  const fullDistractors = distractorPool ?? vocab;
   const [format, setFormat] = useState<QuizFormat>('mixed');
   const [topic, setTopic] = useState<TopicId | 'all'>(initialTopic);
   const [minFreq, setMinFreq] = useState<number>(initialMinFreq);
   const [questions, setQuestions] = useState<Question[]>(() =>
-    buildQuestionSet(vocab, 'mixed', initialTopic, initialMinFreq)
+    buildQuestionSet(vocab, fullDistractors, 'mixed', initialTopic, initialMinFreq)
   );
   const [idx, setIdx] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -135,19 +139,19 @@ export const QuizMode: React.FC<Props> = ({
 
   const restart = useCallback(
     (f = format, t = topic, mf = minFreq) => {
-      setQuestions(buildQuestionSet(vocab, f, t, mf));
+      setQuestions(buildQuestionSet(vocab, fullDistractors, f, t, mf));
       setIdx(0);
       setSelectedId(null);
       setScore(0);
       setCombo(0);
       onComboChange(0);
     },
-    [vocab, format, topic, minFreq, onComboChange]
+    [vocab, fullDistractors, format, topic, minFreq, onComboChange]
   );
 
   useEffect(() => {
     restart(format, initialTopic, initialMinFreq);
-  }, [initialTopic, initialMinFreq]);
+  }, [initialTopic, initialMinFreq, vocab]);
 
   const current = questions[idx];
   const isDone = idx >= questions.length;

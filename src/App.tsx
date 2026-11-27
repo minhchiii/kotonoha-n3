@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Moon, Sun, Volume2, VolumeX, Flame } from 'lucide-react';
+import { Moon, Sun, Volume2, VolumeX, Flame, X, BookOpen } from 'lucide-react';
 import rawVocab from './data/n3_vocab.json';
-import { AppTab, Rating, TopicId, UserProfile, VocabEntry } from './types';
+import { AppTab, CustomLesson, Rating, TopicId, UserProfile, VocabEntry } from './types';
 import { CAT_COLLECTION } from './data/topics';
 import { evaluateWordReview, getTodayStr, updateStreakAndHistory } from './services/srs';
 import { storageService } from './services/storage';
@@ -13,6 +13,7 @@ import { FlashcardMode } from './components/FlashcardMode';
 import { QuizMode } from './components/QuizMode';
 import { TypingMode } from './components/TypingMode';
 import { VocabExplorer } from './components/VocabExplorer';
+import { CustomLessonsView } from './components/CustomLessonsView';
 import { ProfileView } from './components/ProfileView';
 
 const vocabData = rawVocab as VocabEntry[];
@@ -24,6 +25,7 @@ export function App() {
   const [guestTheme, setGuestTheme] = useState<'light' | 'dark'>('light');
   const [navTopic, setNavTopic] = useState<TopicId | 'all'>('all');
   const [navMinFreq, setNavMinFreq] = useState<number>(0);
+  const [activeLesson, setActiveLesson] = useState<CustomLesson | null>(null);
   const [liveCombo, setLiveCombo] = useState(0);
 
   useEffect(() => {
@@ -170,12 +172,15 @@ export function App() {
     ['home', 'Trang chủ'],
     ['flashcard', 'Flashcard'],
     ['quiz', 'Luyện đề'],
+    ['typing', 'Gõ từ'],
   ];
   const rightNav: Array<[AppTab, string]> = [
-    ['typing', 'Gõ từ'],
+    ['lessons', 'Bài học'],
     ['explorer', 'Kho N3'],
     ['profile', 'Hồ sơ'],
   ];
+
+  const studyPool = activeLesson ? activeLesson.words : vocabData;
 
   return (
     <div className="min-h-screen w-full py-4 px-2.5 sm:px-6 flex justify-center">
@@ -276,6 +281,26 @@ export function App() {
 
         {/* Main Workspace Content */}
         <main className="flex-1 px-4 sm:px-8 py-6">
+          {activeLesson && (tab === 'flashcard' || tab === 'quiz' || tab === 'typing') && (
+            <div className="max-w-2xl mx-auto mb-4 px-4 py-2.5 rounded-2xl bg-[var(--accent-peach)] border border-[var(--accent-pink)] flex items-center justify-between gap-2 text-xs font-bold">
+              <span className="inline-flex items-center gap-1.5 text-[var(--ink-primary)]">
+                <BookOpen className="w-4 h-4 text-[var(--accent-pink)] shrink-0" />
+                Đang ôn bài học riêng: <strong className="text-[var(--accent-pink)]">{activeLesson.title}</strong> ({activeLesson.words.length} từ)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  setActiveLesson(null);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] text-[var(--ink-primary)] hover:text-[var(--accent-pink)] cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+                Học toàn bộ N3
+              </button>
+            </div>
+          )}
+
           {tab === 'home' && (
             <DashboardHome
               user={user}
@@ -286,10 +311,11 @@ export function App() {
           )}
           {tab === 'flashcard' && (
             <FlashcardMode
-              vocab={vocabData}
+              key={activeLesson?.id ?? 'n3_flashcard'}
+              vocab={studyPool}
               user={user}
-              initialTopic={navTopic}
-              initialMinFreq={navMinFreq}
+              initialTopic={activeLesson ? 'all' : navTopic}
+              initialMinFreq={activeLesson ? 0 : navMinFreq}
               onRateWord={handleRateWord}
               onComboChange={setLiveCombo}
               onUnlockMysteryReward={handleUnlockMysteryReward}
@@ -297,20 +323,35 @@ export function App() {
           )}
           {tab === 'quiz' && (
             <QuizMode
-              vocab={vocabData}
+              key={activeLesson?.id ?? 'n3_quiz'}
+              vocab={studyPool}
+              distractorPool={vocabData}
               user={user}
-              initialTopic={navTopic}
-              initialMinFreq={navMinFreq || 3}
+              initialTopic={activeLesson ? 'all' : navTopic}
+              initialMinFreq={activeLesson ? 0 : (navMinFreq || 3)}
               onRateWord={handleRateWord}
               onComboChange={setLiveCombo}
             />
           )}
           {tab === 'typing' && (
             <TypingMode
-              vocab={vocabData}
+              key={activeLesson?.id ?? 'n3_typing'}
+              vocab={studyPool}
               user={user}
               onRateWord={handleRateWord}
               onComboChange={setLiveCombo}
+            />
+          )}
+          {tab === 'lessons' && (
+            <CustomLessonsView
+              user={user}
+              vocab={vocabData}
+              onSaveLessons={(lessons) => persistUser({ ...user, customLessons: lessons })}
+              onStartLessonMode={(lesson, targetTab) => {
+                setActiveLesson(lesson);
+                setLiveCombo(0);
+                setTab(targetTab);
+              }}
             />
           )}
           {tab === 'explorer' && <VocabExplorer vocab={vocabData} user={user} />}

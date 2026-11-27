@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import rawVocab from '../data/n3_vocab.json';
 import { VocabEntry } from '../types';
 import { romajiToHiragana, normalizeReading } from './romaji';
+import { parseLessonText } from './lessonParser';
 import {
   evaluateWordReview,
   buildStudySession,
@@ -76,5 +77,22 @@ describe('SRS Engine & Readiness Stats', () => {
     const stats = calculateReadinessStats(vocab, updated);
     expect(stats.masteredCount).toBe(1);
     expect(stats.readinessPercent).toBeGreaterThan(0);
+  });
+});
+
+describe('Custom Lesson Parser', () => {
+  it('parses pipe, tab, and dictionary-matched lines cleanly', () => {
+    const raw = `
+      # Comment line
+      予約 | よやく | Dự Ước | Đặt trước
+      留学\tりゅうがく\tDu học
+      新しい言葉 | あたらしいことば | Từ mới
+    `;
+    const parsed = parseLessonText(raw, vocab);
+    expect(parsed.length).toBe(3);
+    expect(parsed[0].id).toBe(1);
+    expect(parsed[1].hanviet).toBe('Lưu Học');
+    expect(parsed[2].id).toBeGreaterThanOrEqual(100000);
+    expect(parsed[2].meaning).toBe('Từ mới');
   });
 });
