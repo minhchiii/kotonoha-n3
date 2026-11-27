@@ -307,12 +307,12 @@ export const FlashcardMode: React.FC<Props> = ({
             className="perspective-1000 cursor-pointer select-none"
           >
             <div
-              className={`relative w-full min-h-[430px] transition-transform duration-500 preserve-3d ${
+              className={`relative w-full min-h-[450px] transition-transform duration-500 preserve-3d ${
                 flipped ? 'rotate-y-180' : ''
               }`}
             >
-              {/* FRONT */}
-              <div className="absolute inset-0 backface-hidden sketch-card rounded-3xl p-5 sm:p-7 flex flex-col justify-between">
+              {/* FRONT: Pure Active Recall (no spoiler photo!) */}
+              <div className="absolute inset-0 backface-hidden sketch-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
                 <div className="flex items-center justify-between gap-2">
                   <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${TOPIC_MAP[current.topic].badgeBg}`}>
                     {TOPIC_MAP[current.topic].emoji} {TOPIC_MAP[current.topic].label}
@@ -335,24 +335,28 @@ export const FlashcardMode: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* Real image */}
-                <div className="my-3">
-                  <RealPhotoFrame entry={current} />
-                </div>
-
-                {/* Japanese Word */}
-                <div className="text-center py-2">
-                  <div className="font-jp text-4xl sm:text-5xl font-extrabold text-[var(--ink-primary)] tracking-wide">
+                {/* Focused Japanese Word */}
+                <div className="text-center my-auto py-8 space-y-4">
+                  <div className="text-xs font-bold uppercase tracking-widest text-[var(--ink-muted)]">
+                    Từ vựng JLPT N3 #{current.id}
+                  </div>
+                  <div className="font-jp text-5xl sm:text-6xl font-extrabold text-[var(--ink-primary)] tracking-wide">
                     {current.word}
                   </div>
-                  <p className="font-hand text-xs text-[var(--ink-muted)] mt-3">
-                    Nhấn vào thẻ hoặc phím <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-soft)] border border-[var(--border-sketch)]">Space</kbd> để lật xem nghĩa
+                  <p className="font-hand text-sm text-[var(--ink-muted)]">
+                    Hãy thử tự nhớ cách đọc Hiragana &amp; nghĩa trước khi lật thẻ nhé!
+                  </p>
+                </div>
+
+                <div className="text-center">
+                  <p className="font-hand text-xs text-[var(--ink-muted)]">
+                    Nhấn vào thẻ hoặc phím <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-soft)] border border-[var(--border-sketch)]">Space</kbd> để xem đáp án &amp; hình ảnh
                   </p>
                 </div>
               </div>
 
-              {/* BACK */}
-              <div className="absolute inset-0 backface-hidden rotate-y-180 sketch-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
+              {/* BACK: Answer + Real Photo Anchor */}
+              <div className="absolute inset-0 backface-hidden rotate-y-180 sketch-card rounded-3xl p-5 sm:p-7 flex flex-col justify-between">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[var(--ink-muted)]">
                     Từ #{current.id} • Đề thi N3 ({current.frequency} lần)
@@ -370,26 +374,32 @@ export const FlashcardMode: React.FC<Props> = ({
                   </button>
                 </div>
 
-                <div className="text-center space-y-4 my-auto py-4">
-                  <div className="font-jp text-3xl sm:text-4xl font-extrabold text-[var(--ink-primary)]">
-                    {current.word}
-                  </div>
-                  <div className="font-jp text-2xl sm:text-3xl font-bold text-[var(--accent-pink)]">
-                    {current.reading}
-                  </div>
-
-                  {current.hanviet && (
-                    <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[var(--accent-peach)] text-[var(--ink-primary)] text-sm font-bold">
-                      <Sparkles className="w-4 h-4 text-[var(--accent-pink)]" />
-                      Âm Hán Việt: <span className="uppercase">{current.hanviet}</span>
+                <div className="space-y-3 my-auto py-2">
+                  <div className="text-center space-y-1">
+                    <div className="flex items-center justify-center gap-3 flex-wrap">
+                      <span className="font-jp text-3xl font-extrabold text-[var(--ink-primary)]">
+                        {current.word}
+                      </span>
+                      <span className="font-jp text-2xl font-bold text-[var(--accent-pink)]">
+                        {current.reading}
+                      </span>
                     </div>
-                  )}
+                    {current.hanviet && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[var(--accent-peach)] text-[var(--ink-primary)] text-xs font-bold">
+                        <Sparkles className="w-3.5 h-3.5 text-[var(--accent-pink)]" />
+                        Hán Việt: <span className="uppercase">{current.hanviet}</span>
+                      </div>
+                    )}
+                  </div>
 
-                  <div className="p-4 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-sketch)]">
-                    <div className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)] mb-1">
+                  {/* Real Photo on Answer Side */}
+                  <RealPhotoFrame entry={current} compact />
+
+                  <div className="p-3 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-sketch)] text-center">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--ink-muted)]">
                       Nghĩa tiếng Việt
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-[var(--ink-primary)]">
+                    <div className="text-lg sm:text-xl font-extrabold text-[var(--ink-primary)]">
                       {current.meaning}
                     </div>
                   </div>
