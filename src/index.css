@@ -1,0 +1,163 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* Outer studio frame: soft blush sakura pink like the reference backdrop */
+  --bg-frame: #f2c1c6;
+  /* Main paper canvas: warm cream ivory (#FAF5EC) */
+  --bg-paper: #faf5ec;
+  --bg-card: #fffdf8;
+  --bg-soft: #f5ebe2;
+  --ink-primary: #3b3135;
+  --ink-muted: #7b6b72;
+  --accent-pink: #ea6b82;
+  --accent-pink-hover: #dd5871;
+  --accent-coral: #ee755a;
+  --accent-peach: #fce0e5;
+  --border-sketch: #e8d2d5;
+  --border-strong: #d9b6bc;
+}
+
+.dark {
+  --bg-frame: #2b1d24;
+  --bg-paper: #1e151a;
+  --bg-card: #281c23;
+  --bg-soft: #33242d;
+  --ink-primary: #f7eae6;
+  --ink-muted: #c2a9b4;
+  --accent-pink: #ff859d;
+  --accent-pink-hover: #ff6e8a;
+  --accent-coral: #ff947a;
+  --accent-peach: #472836;
+  --border-sketch: #4a333f;
+  --border-strong: #694859;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: "Nunito", "Noto Sans JP", system-ui, -apple-system, sans-serif;
+  background-color: var(--bg-frame);
+  color: var(--ink-primary);
+  transition: background-color 0.25s ease, color 0.25s ease;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-display {
+  font-family: "Fraunces", Georgia, serif;
+}
+
+.font-hand {
+  font-family: "Mali", "Nunito", sans-serif;
+}
+
+.font-jp {
+  font-family: "Noto Sans JP", "Nunito", sans-serif;
+}
+
+/* Tactile stationery paper & button styles (anti-AI-slop, flat & crisp) */
+.paper-sheet {
+  background-color: var(--bg-paper);
+  border: 2px solid var(--border-sketch);
+  box-shadow: 0 14px 36px -14px rgba(84, 44, 54, 0.16);
+}
+
+.dark .paper-sheet {
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.55);
+}
+
+.sketch-card {
+  background-color: var(--bg-card);
+  border: 1.5px solid var(--border-sketch);
+  box-shadow: 0 3px 0 0 var(--border-sketch);
+}
+
+.btn-primary {
+  background-color: var(--accent-pink);
+  color: #ffffff;
+  border: 1.5px solid var(--accent-pink);
+  box-shadow: 0 3px 0 0 rgba(155, 55, 76, 0.28);
+  transition: transform 0.1s ease, background-color 0.15s ease, box-shadow 0.1s ease;
+}
+
+.btn-primary:hover {
+  background-color: var(--accent-pink-hover);
+}
+
+.btn-primary:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 0 rgba(155, 55, 76, 0.28);
+}
+
+.btn-outline {
+  background-color: var(--bg-card);
+  color: var(--accent-pink);
+  border: 1.5px solid var(--accent-pink);
+  box-shadow: 0 3px 0 0 var(--border-sketch);
+  transition: transform 0.1s ease, background-color 0.15s ease;
+}
+
+.btn-outline:hover {
+  background-color: var(--accent-peach);
+}
+
+.btn-outline:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 0 var(--border-sketch);
+}
+
+/* Subtle paper grain pattern */
+.paper-dots {
+  background-image: radial-gradient(var(--border-sketch) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+@keyframes floatSlow {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes catHop {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  40% {
+    transform: translateY(-8px) rotate(-2deg);
+  }
+  70% {
+    transform: translateY(-3px) rotate(2deg);
+  }
+}
+
+.animate-cat-hop {
+  animation: catHop 0.6s ease-in-out infinite;
+}
+
+.animate-float-slow {
+  animation: floatSlow 3.5s ease-in-out infinite;
+}
+
+/* Flashcard 3D flip helper */
+.perspective-1000 {
+  perspective: 1000px;
+}
+
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+
+.backface-hidden {
+  backface-visibility: hidden;
+}
+
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}

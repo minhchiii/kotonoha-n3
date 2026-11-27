@@ -1,0 +1,339 @@
+import { useEffect, useState } from 'react';
+import { Moon, Sun, Volume2, VolumeX, Flame } from 'lucide-react';
+import rawVocab from './data/n3_vocab.json';
+import { AppTab, Rating, TopicId, UserProfile, VocabEntry } from './types';
+import { CAT_COLLECTION } from './data/topics';
+import { evaluateWordReview, getTodayStr, updateStreakAndHistory } from './services/srs';
+import { storageService } from './services/storage';
+import { soundEngine } from './services/soundEffects';
+import { CatBorderBand, MiniCatAvatar } from './components/CatIllustrations';
+import { LoginView } from './components/LoginView';
+import { DashboardHome } from './components/DashboardHome';
+import { FlashcardMode } from './components/FlashcardMode';
+import { QuizMode } from './components/QuizMode';
+import { TypingMode } from './components/TypingMode';
+import { VocabExplorer } from './components/VocabExplorer';
+import { ProfileView } from './components/ProfileView';
+
+const vocabData = rawVocab as VocabEntry[];
+
+export function App() {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<AppTab>('home');
+  const [guestTheme, setGuestTheme] = useState<'light' | 'dark'>('light');
+  const [navTopic, setNavTopic] = useState<TopicId | 'all'>('all');
+  const [navMinFreq, setNavMinFreq] = useState<number>(0);
+  const [liveCombo, setLiveCombo] = useState(0);
+
+  useEffect(() => {
+    storageService.getCurrentUser().then((u) => {
+      if (u) {
+        soundEngine.enabled = u.sfxEnabled;
+        setUser(u);
+      }
+      setLoading(false);
+    });
+  }, []);
+
+  const activeTheme = user ? user.theme : guestTheme;
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (activeTheme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [activeTheme]);
+
+  const persistUser = (updated: UserProfile) => {
+    setUser(updated);
+    storageService.saveUser(updated);
+  };
+
+  const handleNavigate = (
+    nextTab: AppTab,
+    options?: { topic?: TopicId | 'all'; minFreq?: number }
+  ) => {
+    setTab(nextTab);
+    setLiveCombo(0);
+    if (options?.topic !== undefined) setNavTopic(options.topic);
+    if (options?.minFreq !== undefined) setNavMinFreq(options.minFreq);
+  };
+
+  const handleRateWord = (
+    wordId: number,
+    rating: Rating,
+    xpEarned: number,
+    extraFlag?: boolean
+  ) => {
+    if (!user) return;
+    const today = getTodayStr();
+    const updatedProgress = evaluateWordReview(user.progress[wordId], wordId, rating, today);
+
+    let nextUser = updateStreakAndHistory(user, xpEarned, 1);
+    const quests = { ...nextUser.quests };
+    if (tab === 'flashcard') quests.cardsReviewed += 1;
+    if (tab === 'quiz' && extraFlag) quests.quizCorrect += 1;
+    if (tab === 'typing' && extraFlag) quests.typingCorrect += 1;
+
+    nextUser = {
+      ...nextUser,
+      progress: {
+        ...nextUser.progress,
+        [wordId]: updatedProgress,
+      },
+      quests,
+    };
+    persistUser(nextUser);
+  };
+
+  const handleClaimQuest = (questId: string, xpReward: number) => {
+    if (!user) return;
+    soundEngine.playCelebration();
+    const nextUser = {
+      ...user,
+      xp: user.xp + xpReward,
+      quests: {
+        ...user.quests,
+        claimedIds: [...user.quests.claimedIds, questId],
+      },
+    };
+    persistUser(nextUser);
+  };
+
+  const handleUnlockMysteryReward = () => {
+    if (!user) return { message: '+25 XP thưởng!', xpBonus: 25 };
+
+    const lockedCats = CAT_COLLECTION.filter((c) => !user.unlockedCats.includes(c.id));
+    const roll = Math.random();
+
+    if (lockedCats.length > 0 && roll < 0.55) {
+      const picked = lockedCats[Math.floor(Math.random() * lockedCats.length)];
+      const nextUser = {
+        ...user,
+        xp: user.xp + 30,
+        unlockedCats: [...user.unlockedCats, picked.id],
+      };
+      persistUser(nextUser);
+      return {
+        message: `Bạn vừa mở khóa chú mèo "${picked.name}" (${picked.bio}) +30 XP!`,
+        xpBonus: 30,
+      };
+    }
+
+    if (roll < 0.8) {
+      const nextUser = {
+        ...user,
+        xp: user.xp + 25,
+        streakFreezes: user.streakFreezes + 1,
+      };
+      persistUser(nextUser);
+      return {
+        message: 'Nhận được +1 Khiên bảo vệ Streak 🛡️ và +25 XP!',
+        xpBonus: 25,
+      };
+    }
+
+    const nextUser = { ...user, xp: user.xp + 50 };
+    persistUser(nextUser);
+    return {
+      message: 'Kho báu Sakura! Nhận ngay +50 XP nhân đôi niềm vui 🌸',
+      xpBonus: 50,
+    };
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center font-hand text-lg">
+        Đang mở sổ tay Mochi Neko...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LoginView
+        theme={guestTheme}
+        onToggleTheme={() => setGuestTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onAuthenticated={(loggedUser) => {
+          soundEngine.enabled = loggedUser.sfxEnabled;
+          setUser(loggedUser);
+          setTab('home');
+        }}
+      />
+    );
+  }
+
+  const leftNav: Array<[AppTab, string]> = [
+    ['home', 'Trang chủ'],
+    ['flashcard', 'Flashcard'],
+    ['quiz', 'Luyện đề'],
+  ];
+  const rightNav: Array<[AppTab, string]> = [
+    ['typing', 'Gõ từ'],
+    ['explorer', 'Kho N3'],
+    ['profile', 'Hồ sơ'],
+  ];
+
+  return (
+    <div className="min-h-screen w-full py-4 px-2.5 sm:px-6 flex justify-center">
+      <div className="paper-sheet paper-dots w-full max-w-5xl rounded-3xl overflow-hidden flex flex-col justify-between min-h-[calc(100vh-2rem)]">
+        {/* Top Symmetrical Studio Navigation with Center Cat Logo */}
+        <header className="px-4 sm:px-8 pt-4 pb-3 border-b border-[var(--border-sketch)]/70">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Left Nav Links */}
+            <nav className="flex items-center gap-1 sm:gap-3">
+              {leftNav.map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playTap();
+                    handleNavigate(id);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                    tab === id
+                      ? 'bg-[var(--accent-peach)] text-[var(--accent-pink)]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+
+            {/* Center Cat Mascot Logo */}
+            <div className="flex items-center gap-2">
+              <div
+                onClick={() => {
+                  soundEngine.playMeow();
+                  handleNavigate('home');
+                }}
+                className="cursor-pointer"
+                title="Mochi Neko N3 — Về trang chủ"
+              >
+                <MiniCatAvatar catId={user.activeMascotId} size={44} />
+              </div>
+            </div>
+
+            {/* Right Nav Links + Quick Toggles */}
+            <div className="flex items-center gap-1 sm:gap-2">
+              <nav className="flex items-center gap-1 sm:gap-3">
+                {rightNav.map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playTap();
+                      handleNavigate(id);
+                    }}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                      tab === id
+                        ? 'bg-[var(--accent-peach)] text-[var(--accent-pink)]'
+                        : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+
+              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-sketch)] text-xs font-extrabold text-[var(--accent-coral)] ml-1">
+                <Flame className="w-3.5 h-3.5" />
+                {user.streak}
+              </span>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !user.sfxEnabled;
+                  soundEngine.enabled = next;
+                  if (next) soundEngine.playTap();
+                  persistUser({ ...user, sfxEnabled: next });
+                }}
+                className="p-1.5 rounded-full border border-[var(--border-sketch)] bg-[var(--bg-card)] text-[var(--ink-muted)] hover:text-[var(--accent-pink)] cursor-pointer"
+                title="Bật/Tắt âm thanh"
+              >
+                {user.sfxEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  persistUser({ ...user, theme: user.theme === 'light' ? 'dark' : 'light' });
+                }}
+                className="p-1.5 rounded-full border border-[var(--border-sketch)] bg-[var(--bg-card)] text-[var(--ink-muted)] hover:text-[var(--accent-pink)] cursor-pointer"
+                title="Đổi Sáng / Tối"
+              >
+                {user.theme === 'light' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Workspace Content */}
+        <main className="flex-1 px-4 sm:px-8 py-6">
+          {tab === 'home' && (
+            <DashboardHome
+              user={user}
+              vocab={vocabData}
+              onNavigate={handleNavigate}
+              onClaimQuest={handleClaimQuest}
+            />
+          )}
+          {tab === 'flashcard' && (
+            <FlashcardMode
+              vocab={vocabData}
+              user={user}
+              initialTopic={navTopic}
+              initialMinFreq={navMinFreq}
+              onRateWord={handleRateWord}
+              onComboChange={setLiveCombo}
+              onUnlockMysteryReward={handleUnlockMysteryReward}
+            />
+          )}
+          {tab === 'quiz' && (
+            <QuizMode
+              vocab={vocabData}
+              user={user}
+              initialTopic={navTopic}
+              initialMinFreq={navMinFreq || 3}
+              onRateWord={handleRateWord}
+              onComboChange={setLiveCombo}
+            />
+          )}
+          {tab === 'typing' && (
+            <TypingMode
+              vocab={vocabData}
+              user={user}
+              onRateWord={handleRateWord}
+              onComboChange={setLiveCombo}
+            />
+          )}
+          {tab === 'explorer' && <VocabExplorer vocab={vocabData} user={user} />}
+          {tab === 'profile' && (
+            <ProfileView
+              user={user}
+              onUpdateUser={persistUser}
+              onLogout={() => {
+                storageService.logout();
+                setUser(null);
+              }}
+            />
+          )}
+        </main>
+
+        {/* Bottom Hand-drawn Peeking Cats (Hop when combo >= 3!) */}
+        <CatBorderBand
+          excited={liveCombo >= 3}
+          onCatClick={() => soundEngine.playMeow()}
+        />
+      </div>
+    </div>
+  );
+}
+
+export default App;

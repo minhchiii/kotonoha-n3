@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import rawVocab from '../data/n3_vocab.json';
+import { VocabEntry } from '../types';
+import { romajiToHiragana, normalizeReading } from './romaji';
+import {
+  evaluateWordReview,
+  buildStudySession,
+  calculateReadinessStats,
+  updateStreakAndHistory,
+} from './srs';
+import { createDefaultUser } from './storage';
+
+const vocab = rawVocab as VocabEntry[];
+
+describe('N3 Vocabulary Dataset', () => {
+  it('contains all 1653 extracted words with topic and required fields', () => {
+    expect(vocab.length).toBe(1653);
+    for (const w of vocab) {
+      expect(w.word.length).toBeGreaterThan(0);
+      expect(w.reading.length).toBeGreaterThan(0);
+      expect(w.meaning.length).toBeGreaterThan(0);
+      expect(w.frequency).toBeGreaterThanOrEqual(1);
+    }
+  });
+});
+
+describe('Romaji to Hiragana Converter', () => {
+  it('converts common N3 words cleanly', () => {
+    expect(romajiToHiragana('yoyaku', true)).toBe('よやく');
+    expect(romajiToHiragana('sanka', true)).toBe('さんか');
+    expect(romajiToHiragana('shuppatsu', true)).toBe('しゅっぱつ');
+    expect(romajiToHiragana('kakunin', true)).toBe('かくにん');
+  });
+
+  it('normalizes katakana and spaces', () => {
+    expect(normalizeReading('レストラン')).toBe('れすとらん');
+    expect(normalizeReading(' よ や く ')).toBe('よやく');
+  });
+});
+
+describe('SRS Engine & Readiness Stats', () => {
+  it('applies user-specified intervals (again=0d, good=+2d, easy=+5d+)', () => {
+    const today = '2026-11-27';
+    const pGood = evaluateWordReview(undefined, 1, 'good', today);
+    expect(pGood.intervalDays).toBe(2);
+    expect(pGood.nextReview).toBe('2026-11-29');
+
+    const pEasy = evaluateWordReview(undefined, 1, 'easy', today);
+    expect(pEasy.intervalDays).toBe(5);
+    expect(pEasy.nextReview).toBe('2026-12-02');
+
+    const pAgain1 = evaluateWordReview(undefined, 1, 'again', today);
+    expect(pAgain1.intervalDays).toBe(0);
+    expect(pAgain1.isLeech).toBe(false);
+
+    const pAgain2 = evaluateWordReview(pAgain1, 1, 'again', today);
+    expect(pAgain2.isLeech).toBe(true);
+  });
+
+  it('builds Pareto-prioritized study sessions and updates streak & readiness', () => {
+    const user = createDefaultUser('testuser', 'Test', 'hash');
+    const session = buildStudySession(vocab, user.progress, { limit: 10 });
+    expect(session.length).toBe(10);
+    expect(session[0].frequency).toBeGreaterThanOrEqual(session[9].frequency);
+
+    let updated = updateStreakAndHistory(user, 20, 1);
+    updated = {
+      ...updated,
+      progress: {
+        1: evaluateWordReview(undefined, 1, 'easy', '2026-11-27'),
+      },
+    };
+    expect(updated.streak).toBe(1);
+    expect(updated.xp).toBe(20);
+
+    const stats = calculateReadinessStats(vocab, updated);
+    expect(stats.masteredCount).toBe(1);
+    expect(stats.readinessPercent).toBeGreaterThan(0);
+  });
+});
