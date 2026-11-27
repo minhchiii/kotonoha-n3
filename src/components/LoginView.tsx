@@ -114,10 +114,10 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
         {/* Centered Editorial Hero + Login Card */}
         <main className="px-6 sm:px-12 py-8 flex flex-col items-center text-center">
           <h1 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-[var(--ink-primary)]">
-            Mochi Neko N3
+            Kotonoha N3
           </h1>
-          <p className="font-hand text-base sm:text-lg text-[var(--ink-muted)] max-w-lg mt-2 leading-relaxed">
-            Góc ôn 1.653 từ vựng N3 cùng đàn mèo đáng yêu — học bằng ảnh thực tế, âm thanh gây nghiện &amp; lưu thẳng trên máy bạn!
+          <p className="font-hand text-base sm:text-lg text-[var(--ink-muted)] max-w-xl mt-2.5 leading-relaxed">
+            Nền tảng luyện 1.653 từ vựng JLPT N3 theo tần suất đề thi thật — kết hợp lặp lại ngắt quãng SRS, hình ảnh trực quan và lộ trình cá nhân hóa.
           </p>
 
           {/* Existing local profiles */}

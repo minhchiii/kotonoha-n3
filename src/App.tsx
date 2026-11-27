@@ -147,7 +147,7 @@ export function App() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center font-hand text-lg">
-        Đang mở sổ tay Mochi Neko...
+        Đang tải Kotonoha N3...
       </div>
     );
   }
@@ -212,7 +212,7 @@ export function App() {
                   handleNavigate('home');
                 }}
                 className="cursor-pointer"
-                title="Mochi Neko N3 — Về trang chủ"
+                title="Kotonoha N3 — Về trang chủ"
               >
                 <MiniCatAvatar catId={user.activeMascotId} size={44} />
               </div>
