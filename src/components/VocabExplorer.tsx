@@ -282,16 +282,22 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
           onClick={() => setSelectedWord(null)}
         >
           <div
-            className="sketch-card w-full max-w-md rounded-3xl p-6 space-y-4 relative"
+            className="sketch-card w-full max-w-md rounded-3xl p-5 sm:p-6 space-y-4 relative"
             onClick={(e) => e.stopPropagation()}
           >
-            <button
-              type="button"
-              onClick={() => setSelectedWord(null)}
-              className="absolute top-4 right-4 p-1.5 rounded-full bg-[var(--bg-soft)] text-[var(--ink-muted)] cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-[var(--ink-muted)]">
+                Từ #{selectedWord.id} • Xuất hiện {selectedWord.frequency} lần
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedWord(null)}
+                className="p-1.5 rounded-full bg-[var(--bg-soft)] text-[var(--ink-muted)] hover:text-[var(--accent-pink)] cursor-pointer"
+                aria-label="Đóng"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
             <RealPhotoFrame entry={selectedWord} />
 
