@@ -38,6 +38,21 @@
   box-sizing: border-box;
 }
 
+html {
+  font-size: 16px;
+  transition: font-size 0.2s ease;
+}
+
+html.ui-expanded {
+  font-size: 17px;
+}
+
+@media (min-width: 768px) {
+  html.ui-expanded {
+    font-size: 18.5px;
+  }
+}
+
 body {
   margin: 0;
   font-family: "Nunito", "Noto Sans JP", system-ui, -apple-system, sans-serif;

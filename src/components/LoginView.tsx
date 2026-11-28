@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Moon, Sun, Upload, Volume2, VolumeX, Sparkles, Cloud, Settings2 } from 'lucide-react';
+import { Moon, Sun, Upload, Volume2, VolumeX, Sparkles, Cloud, Settings2, Maximize2, Minimize2 } from 'lucide-react';
 import { UserProfile } from '../types';
 import { storageService } from '../services/storage';
 import {
@@ -13,10 +13,18 @@ import { CatBorderBand, CatLogo, MiniCatAvatar } from './CatIllustrations';
 interface Props {
   onAuthenticated: (user: UserProfile) => void;
   theme: 'light' | 'dark';
+  expanded: boolean;
+  onToggleExpand: () => void;
   onToggleTheme: () => void;
 }
 
-export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleTheme }) => {
+export const LoginView: React.FC<Props> = ({
+  onAuthenticated,
+  theme,
+  expanded,
+  onToggleExpand,
+  onToggleTheme,
+}) => {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -111,8 +119,18 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
   const isLocalFallbackSelected = cloudReady && username.length > 0 && !username.includes('@');
 
   return (
-    <div className="min-h-screen w-full py-5 px-3 sm:px-6 flex items-center justify-center">
-      <div className="paper-sheet paper-dots w-full max-w-4xl rounded-3xl overflow-hidden flex flex-col justify-between min-h-[640px]">
+    <div
+      className={`min-h-screen w-full flex items-center justify-center transition-all ${
+        expanded ? 'p-1 sm:p-2' : 'py-5 px-3 sm:px-6'
+      }`}
+    >
+      <div
+        className={`paper-sheet paper-dots w-full overflow-hidden flex flex-col justify-between transition-all ${
+          expanded
+            ? 'max-w-[1440px] rounded-2xl min-h-[calc(100vh-0.75rem)]'
+            : 'max-w-4xl rounded-3xl min-h-[640px]'
+        }`}
+      >
         {/* Symmetrical Top Bar */}
         <header className="px-6 sm:px-10 pt-5 pb-3 flex items-center justify-between border-b border-[var(--border-sketch)]/60">
           <div className="flex items-center gap-4 text-sm font-semibold text-[var(--ink-muted)]">
@@ -136,6 +154,23 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
             >
               {sfxOn ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTap();
+                onToggleExpand();
+              }}
+              className={`px-2.5 py-2 rounded-full border text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
+                expanded
+                  ? 'border-[var(--accent-pink)] bg-[var(--accent-peach)] text-[var(--accent-pink)]'
+                  : 'border-[var(--border-sketch)] bg-[var(--bg-card)] text-[var(--ink-muted)] hover:text-[var(--accent-pink)]'
+              }`}
+              title={expanded ? 'Thu gọn khung thiệp' : 'Phóng to vừa màn hình'}
+            >
+              {expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              <span className="hidden sm:inline">{expanded ? 'Thu gọn' : 'Phóng to'}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Moon, Sun, Volume2, VolumeX, Flame, X, BookOpen, Cloud } from 'lucide-react';
+import { Moon, Sun, Volume2, VolumeX, Flame, X, BookOpen, Cloud, Maximize2, Minimize2 } from 'lucide-react';
 import rawVocab from './data/n3_vocab.json';
 import { AppTab, CustomLesson, Rating, TopicId, UserProfile, VocabEntry } from './types';
 import { CAT_COLLECTION } from './data/topics';
@@ -28,6 +28,22 @@ export function App() {
   const [activeLesson, setActiveLesson] = useState<CustomLesson | null>(null);
   const [liveCombo, setLiveCombo] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
+  const [expanded, setExpanded] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return localStorage.getItem('kotonoha_fit_screen_v1') === 'true';
+  });
+
+  useEffect(() => {
+    const root = document.documentElement;
+    if (expanded) {
+      root.classList.add('ui-expanded');
+    } else {
+      root.classList.remove('ui-expanded');
+    }
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('kotonoha_fit_screen_v1', String(expanded));
+    }
+  }, [expanded]);
 
   useEffect(() => {
     const unsub = storageService.subscribeSyncStatus((status) => {
@@ -178,6 +194,8 @@ export function App() {
     return (
       <LoginView
         theme={guestTheme}
+        expanded={expanded}
+        onToggleExpand={() => setExpanded((v) => !v)}
         onToggleTheme={() => setGuestTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onAuthenticated={(loggedUser) => {
           soundEngine.enabled = loggedUser.sfxEnabled;
@@ -203,8 +221,18 @@ export function App() {
   const studyPool = activeLesson ? activeLesson.words : vocabData;
 
   return (
-    <div className="min-h-screen w-full py-4 px-2.5 sm:px-6 flex justify-center">
-      <div className="paper-sheet paper-dots w-full max-w-5xl rounded-3xl overflow-hidden flex flex-col justify-between min-h-[calc(100vh-2rem)]">
+    <div
+      className={`min-h-screen w-full flex justify-center transition-all ${
+        expanded ? 'p-1 sm:p-2' : 'py-4 px-2.5 sm:px-6'
+      }`}
+    >
+      <div
+        className={`paper-sheet paper-dots w-full overflow-hidden flex flex-col justify-between transition-all ${
+          expanded
+            ? 'max-w-[1440px] rounded-2xl min-h-[calc(100vh-0.75rem)]'
+            : 'max-w-5xl rounded-3xl min-h-[calc(100vh-2rem)]'
+        }`}
+      >
         {/* Top Symmetrical Studio Navigation with Center Cat Logo */}
         <header className="px-4 sm:px-8 pt-4 pb-3 border-b border-[var(--border-sketch)]/70">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -301,6 +329,23 @@ export function App() {
                 title="Bật/Tắt âm thanh"
               >
                 {user.sfxEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  setExpanded((v) => !v);
+                }}
+                className={`px-2 py-1.5 rounded-full border text-xs font-bold inline-flex items-center gap-1 cursor-pointer ${
+                  expanded
+                    ? 'border-[var(--accent-pink)] bg-[var(--accent-peach)] text-[var(--accent-pink)]'
+                    : 'border-[var(--border-sketch)] bg-[var(--bg-card)] text-[var(--ink-muted)] hover:text-[var(--accent-pink)]'
+                }`}
+                title={expanded ? 'Thu gọn khung thiệp' : 'Phóng to vừa màn hình'}
+              >
+                {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span className="hidden lg:inline">{expanded ? 'Thu gọn' : 'Phóng to'}</span>
               </button>
 
               <button
