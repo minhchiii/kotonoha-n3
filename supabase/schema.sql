@@ -10,6 +10,9 @@ create table if not exists public.user_profiles (
 
 alter table public.user_profiles enable row level security;
 
+grant usage on schema public to anon, authenticated;
+grant select, insert, update on table public.user_profiles to authenticated;
+
 -- Người dùng chỉ đọc/ghi được đúng hồ sơ của chính mình
 drop policy if exists "Users can view own profile" on public.user_profiles;
 create policy "Users can view own profile"
