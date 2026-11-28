@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Moon, Sun, Upload, Volume2, VolumeX, Sparkles } from 'lucide-react';
+import { Moon, Sun, Upload, Volume2, VolumeX, Sparkles, Cloud, Settings2 } from 'lucide-react';
 import { UserProfile } from '../types';
 import { storageService } from '../services/storage';
+import {
+  getSupabaseConfig,
+  hasBuiltInSupabaseEnv,
+  saveRuntimeSupabaseConfig,
+} from '../services/supabaseClient';
 import { soundEngine } from '../services/soundEffects';
 import { CatBorderBand, CatLogo, MiniCatAvatar } from './CatIllustrations';
 
@@ -12,27 +17,37 @@ interface Props {
 }
 
 export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleTheme }) => {
-  const [mode, setMode] = useState<'login' | 'register'>('register');
+  const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [savedProfiles, setSavedProfiles] = useState<
     Awaited<ReturnType<typeof storageService.listUsers>>
   >([]);
   const [sfxOn, setSfxOn] = useState(soundEngine.enabled);
+  const [cloudReady, setCloudReady] = useState(storageService.isCloudConfigured());
+  const [showConfig, setShowConfig] = useState(false);
+  const [sbUrl, setSbUrl] = useState(() => getSupabaseConfig()?.url ?? '');
+  const [sbKey, setSbKey] = useState(() => getSupabaseConfig()?.anonKey ?? '');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     storageService.listUsers().then((list) => {
       setSavedProfiles(list);
-      if (list.length > 0) setMode('login');
+      if (list.length === 0 && !storageService.isCloudConfigured()) {
+        setMode('register');
+      }
     });
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setInfo('');
+    setSubmitting(true);
     soundEngine.playTap();
     try {
       if (mode === 'register') {
@@ -46,8 +61,30 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
       }
     } catch (err) {
       soundEngine.playWrong();
-      setError(err instanceof Error ? err.message : 'Có lỗi xảy ra.');
+      const msg = err instanceof Error ? err.message : 'Có lỗi xảy ra.';
+      if (msg.includes('xác nhận')) {
+        setInfo(msg);
+      } else {
+        setError(msg);
+      }
+    } finally {
+      setSubmitting(false);
     }
+  };
+
+  const handleSaveSupabaseConfig = (e: React.FormEvent) => {
+    e.preventDefault();
+    soundEngine.playTap();
+    saveRuntimeSupabaseConfig({ url: sbUrl, anonKey: sbKey });
+    const configured = storageService.isCloudConfigured();
+    setCloudReady(configured);
+    setShowConfig(false);
+    setError('');
+    setInfo(
+      configured
+        ? 'Đã kết nối Supabase Cloud! Hãy đăng nhập hoặc tạo tài khoản bằng Email.'
+        : 'Đã xóa cấu hình Supabase, chuyển về chế độ Offline trên máy.'
+    );
   };
 
   const handleQuickSelect = (uname: string) => {
@@ -71,10 +108,12 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
     }
   };
 
+  const isLocalFallbackSelected = cloudReady && username.length > 0 && !username.includes('@');
+
   return (
     <div className="min-h-screen w-full py-5 px-3 sm:px-6 flex items-center justify-center">
       <div className="paper-sheet paper-dots w-full max-w-4xl rounded-3xl overflow-hidden flex flex-col justify-between min-h-[640px]">
-        {/* Symmetrical Top Bar matching reference studio */}
+        {/* Symmetrical Top Bar */}
         <header className="px-6 sm:px-10 pt-5 pb-3 flex items-center justify-between border-b border-[var(--border-sketch)]/60">
           <div className="flex items-center gap-4 text-sm font-semibold text-[var(--ink-muted)]">
             <span className="hidden sm:inline">1.653 Từ Thi Thật</span>
@@ -120,11 +159,82 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
             Nền tảng luyện 1.653 từ vựng JLPT N3 theo tần suất đề thi thật — kết hợp lặp lại ngắt quãng SRS, hình ảnh trực quan và lộ trình cá nhân hóa.
           </p>
 
+          {/* Cloud Sync Status Pill */}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold border ${
+                cloudReady
+                  ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-[var(--bg-card)] border-[var(--border-sketch)] text-[var(--ink-muted)]'
+              }`}
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              {cloudReady
+                ? 'Đồng bộ Cloud Supabase (PC & Điện thoại) đã bật'
+                : 'Đang dùng chế độ Offline trên máy'}
+            </span>
+
+            {!hasBuiltInSupabaseEnv() && (
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  setShowConfig((s) => !s);
+                }}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold border border-[var(--border-sketch)] bg-[var(--bg-card)] text-[var(--accent-pink)] hover:border-[var(--accent-pink)] cursor-pointer"
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+                {cloudReady ? 'Đổi kết nối Supabase' : 'Kết nối Supabase'}
+              </button>
+            )}
+          </div>
+
+          {/* Optional Runtime Supabase Config Panel */}
+          {showConfig && !hasBuiltInSupabaseEnv() && (
+            <form
+              onSubmit={handleSaveSupabaseConfig}
+              className="sketch-card w-full max-w-md rounded-2xl p-4 mt-4 text-left space-y-3"
+            >
+              <div className="text-xs font-bold text-[var(--ink-primary)]">
+                Cấu hình Supabase (dán từ Project Settings → API)
+              </div>
+              <input
+                type="url"
+                value={sbUrl}
+                onChange={(e) => setSbUrl(e.target.value)}
+                placeholder="https://xxxxx.supabase.co"
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-sketch)] bg-[var(--bg-paper)] text-xs focus:outline-none focus:border-[var(--accent-pink)]"
+              />
+              <input
+                type="text"
+                value={sbKey}
+                onChange={(e) => setSbKey(e.target.value)}
+                placeholder="Supabase anon public key (eyJ...)"
+                className="w-full px-3 py-2 rounded-xl border border-[var(--border-sketch)] bg-[var(--bg-paper)] text-xs focus:outline-none focus:border-[var(--accent-pink)]"
+              />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  className="btn-primary flex-1 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Lưu kết nối
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowConfig(false)}
+                  className="btn-outline px-3 py-2 rounded-xl text-xs font-bold cursor-pointer"
+                >
+                  Đóng
+                </button>
+              </div>
+            </form>
+          )}
+
           {/* Existing local profiles */}
           {savedProfiles.length > 0 && (
             <div className="mt-5 w-full max-w-md">
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)] mb-2">
-                Hồ sơ đã lưu trên máy này
+                Hồ sơ offline trên máy này
               </p>
               <div className="flex flex-wrap justify-center gap-2">
                 {savedProfiles.map((p) => (
@@ -150,7 +260,7 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
           {/* Login / Register Card */}
           <form
             onSubmit={handleSubmit}
-            className="sketch-card w-full max-w-md rounded-2xl p-6 mt-6 text-left space-y-4"
+            className="sketch-card w-full max-w-md rounded-2xl p-6 mt-5 text-left space-y-4"
           >
             <div className="flex gap-2 p-1 rounded-xl bg-[var(--bg-soft)]">
               <button
@@ -159,6 +269,7 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
                   soundEngine.playTap();
                   setMode('login');
                   setError('');
+                  setInfo('');
                 }}
                 className={`flex-1 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
                   mode === 'login'
@@ -174,6 +285,7 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
                   soundEngine.playTap();
                   setMode('register');
                   setError('');
+                  setInfo('');
                 }}
                 className={`flex-1 py-2 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
                   mode === 'register'
@@ -187,14 +299,16 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
 
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Tên đăng nhập
+                {cloudReady && !isLocalFallbackSelected
+                  ? 'Email (dùng chung cho điện thoại & máy tính)'
+                  : 'Tên đăng nhập'}
               </label>
               <input
-                type="text"
+                type={cloudReady && mode === 'register' ? 'email' : 'text'}
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="ví dụ: minhchi"
+                placeholder={cloudReady ? 'vd: ban@gmail.com' : 'ví dụ: minhchi'}
                 className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[var(--border-sketch)] bg-[var(--bg-paper)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-pink)]"
               />
             </div>
@@ -202,13 +316,13 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
             {mode === 'register' && (
               <div>
                 <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                  Biệt danh hiển thị
+                  Tên hiển thị
                 </label>
                 <input
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="ví dụ: Bé Mèo Chăm Chỉ"
+                  placeholder="ví dụ: Minh Chí"
                   className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[var(--border-sketch)] bg-[var(--bg-paper)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-pink)]"
                 />
               </div>
@@ -216,13 +330,15 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
 
             <div>
               <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
-                Mã PIN / Mật khẩu (mặc định 1234 nếu để trống)
+                {cloudReady && !isLocalFallbackSelected
+                  ? 'Mật khẩu (tối thiểu 6 ký tự)'
+                  : 'Mã PIN / Mật khẩu (mặc định 1234 nếu để trống)'}
               </label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••"
+                placeholder="••••••"
                 className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[var(--border-sketch)] bg-[var(--bg-paper)] text-[var(--ink-primary)] focus:outline-none focus:border-[var(--accent-pink)]"
               />
             </div>
@@ -233,13 +349,24 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
               </p>
             )}
 
+            {info && (
+              <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-2 rounded-lg">
+                {info}
+              </p>
+            )}
+
             <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
               <button
                 type="submit"
-                className="btn-primary flex-1 py-2.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                disabled={submitting}
+                className="btn-primary flex-1 py-2.5 px-4 rounded-xl font-bold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
                 <Sparkles className="w-4 h-4" />
-                {mode === 'register' ? 'Bắt đầu học ngay' : 'Mở bàn học'}
+                {submitting
+                  ? 'Đang xử lý...'
+                  : mode === 'register'
+                  ? 'Tạo tài khoản & Học ngay'
+                  : 'Đăng nhập'}
               </button>
               <button
                 type="button"
@@ -248,7 +375,7 @@ export const LoginView: React.FC<Props> = ({ onAuthenticated, theme, onToggleThe
                 title="Khôi phục hồ sơ từ file .json"
               >
                 <Upload className="w-4 h-4" />
-                Nạp file JSON
+                Nạp JSON
               </button>
               <input
                 ref={fileInputRef}

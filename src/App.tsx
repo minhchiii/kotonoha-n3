@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Moon, Sun, Volume2, VolumeX, Flame, X, BookOpen } from 'lucide-react';
+import { Moon, Sun, Volume2, VolumeX, Flame, X, BookOpen, Cloud } from 'lucide-react';
 import rawVocab from './data/n3_vocab.json';
 import { AppTab, CustomLesson, Rating, TopicId, UserProfile, VocabEntry } from './types';
 import { CAT_COLLECTION } from './data/topics';
 import { evaluateWordReview, getTodayStr, updateStreakAndHistory } from './services/srs';
-import { storageService } from './services/storage';
+import { storageService, SyncStatus } from './services/storage';
 import { soundEngine } from './services/soundEffects';
 import { CatBorderBand, MiniCatAvatar } from './components/CatIllustrations';
 import { LoginView } from './components/LoginView';
@@ -27,8 +27,12 @@ export function App() {
   const [navMinFreq, setNavMinFreq] = useState<number>(0);
   const [activeLesson, setActiveLesson] = useState<CustomLesson | null>(null);
   const [liveCombo, setLiveCombo] = useState(0);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
 
   useEffect(() => {
+    const unsub = storageService.subscribeSyncStatus((status) => {
+      setSyncStatus(status);
+    });
     storageService.getCurrentUser().then((u) => {
       if (u) {
         soundEngine.enabled = u.sfxEnabled;
@@ -36,7 +40,23 @@ export function App() {
       }
       setLoading(false);
     });
+    return unsub;
   }, []);
+
+  // Auto-pull latest progress from Supabase when switching back to tab on mobile/PC
+  useEffect(() => {
+    if (!user?.isCloudAccount) return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        storageService
+          .syncNow(user)
+          .then((merged) => setUser(merged))
+          .catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [user?.id, user?.isCloudAccount]);
 
   const activeTheme = user ? user.theme : guestTheme;
 
@@ -250,6 +270,25 @@ export function App() {
                 {user.streak}
               </span>
 
+              {user.isCloudAccount && (
+                <span
+                  title={
+                    syncStatus === 'syncing'
+                      ? 'Đang đồng bộ lên Cloud...'
+                      : syncStatus === 'error'
+                      ? 'Chờ mạng để đồng bộ'
+                      : 'Đã đồng bộ trên Supabase Cloud'
+                  }
+                  className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-full border text-[11px] font-bold ${
+                    syncStatus === 'error'
+                      ? 'border-amber-400 text-amber-600 dark:text-amber-300'
+                      : 'border-[var(--border-sketch)] text-emerald-600 dark:text-emerald-400 bg-[var(--bg-card)]'
+                  }`}
+                >
+                  <Cloud className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-pulse' : ''}`} />
+                </span>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -358,7 +397,12 @@ export function App() {
           {tab === 'profile' && (
             <ProfileView
               user={user}
+              syncStatus={syncStatus}
               onUpdateUser={persistUser}
+              onSyncNow={async () => {
+                const merged = await storageService.syncNow(user);
+                setUser(merged);
+              }}
               onLogout={() => {
                 storageService.logout();
                 setUser(null);

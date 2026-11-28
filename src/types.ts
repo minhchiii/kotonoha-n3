@@ -80,6 +80,8 @@ export interface UserProfile {
   history: Record<string, DailyActivity>;
   quests: DailyQuestState;
   customLessons?: CustomLesson[];
+  updatedAt?: string;
+  isCloudAccount?: boolean;
 }
 
 export interface StorageAdapter {

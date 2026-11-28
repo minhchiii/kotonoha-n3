@@ -3,6 +3,7 @@ import rawVocab from '../data/n3_vocab.json';
 import { VocabEntry } from '../types';
 import { romajiToHiragana, normalizeReading } from './romaji';
 import { parseLessonText } from './lessonParser';
+import { mergeUserProfiles } from './cloudMerge';
 import {
   evaluateWordReview,
   buildStudySession,
@@ -94,5 +95,38 @@ describe('Custom Lesson Parser', () => {
     expect(parsed[1].hanviet).toBe('Lưu Học');
     expect(parsed[2].id).toBeGreaterThanOrEqual(100000);
     expect(parsed[2].meaning).toBe('Từ mới');
+  });
+});
+
+describe('Cloud Profile Merge (PC <-> Mobile Sync)', () => {
+  it('merges word progress, custom lessons, cats, and XP without losing either device work', () => {
+    const pc = createDefaultUser('user@gmail.com', 'User', '', { id: 'uid1', isCloudAccount: true });
+    pc.xp = 120;
+    pc.streak = 3;
+    pc.unlockedCats = ['mochi', 'sakura'];
+    pc.progress = {
+      1: evaluateWordReview(undefined, 1, 'easy', '2026-11-27'),
+    };
+    pc.customLessons = [
+      { id: 'l_pc', title: 'PC Lesson', description: '', createdAt: '2026-11-27', words: [] },
+    ];
+
+    const phone = createDefaultUser('user@gmail.com', 'User', '', { id: 'uid1', isCloudAccount: true });
+    phone.xp = 150;
+    phone.streak = 4;
+    phone.unlockedCats = ['mochi', 'yuzu'];
+    phone.progress = {
+      2: evaluateWordReview(undefined, 2, 'good', '2026-11-28'),
+    };
+    phone.customLessons = [
+      { id: 'l_phone', title: 'Phone Lesson', description: '', createdAt: '2026-11-28', words: [] },
+    ];
+
+    const merged = mergeUserProfiles(pc, phone);
+    expect(merged.xp).toBe(150);
+    expect(merged.streak).toBe(4);
+    expect(Object.keys(merged.progress).sort()).toEqual(['1', '2']);
+    expect(merged.unlockedCats.sort()).toEqual(['mochi', 'sakura', 'yuzu']);
+    expect(merged.customLessons?.map((l) => l.id).sort()).toEqual(['l_pc', 'l_phone']);
   });
 });
