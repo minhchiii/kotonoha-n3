@@ -229,7 +229,7 @@ export function App() {
       <div
         className={`paper-sheet paper-dots w-full overflow-hidden flex flex-col justify-between transition-all ${
           expanded
-            ? 'max-w-[1440px] rounded-2xl min-h-[calc(100vh-0.75rem)]'
+            ? 'max-w-none rounded-2xl min-h-[calc(100vh-0.75rem)]'
             : 'max-w-5xl rounded-3xl min-h-[calc(100vh-2rem)]'
         }`}
       >

@@ -53,6 +53,12 @@ html.ui-expanded {
   }
 }
 
+@media (min-width: 1280px) {
+  html.ui-expanded {
+    font-size: 19.5px;
+  }
+}
+
 body {
   margin: 0;
   font-family: "Nunito", "Noto Sans JP", system-ui, -apple-system, sans-serif;
