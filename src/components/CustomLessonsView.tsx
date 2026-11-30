@@ -9,6 +9,9 @@ import {
   Check,
   Sparkles,
   FileText,
+  Pencil,
+  X,
+  Save,
 } from 'lucide-react';
 import { AppTab, CustomLesson, UserProfile, VocabEntry } from '../types';
 import { parseLessonText } from '../services/lessonParser';
@@ -42,6 +45,15 @@ export const CustomLessonsView: React.FC<Props> = ({
   const [pickedIds, setPickedIds] = useState<number[]>([]);
   const [error, setError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Edit existing lesson state
+  const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDesc, setEditDesc] = useState('');
+  const [editWords, setEditWords] = useState<VocabEntry[]>([]);
+  const [editTab, setEditTab] = useState<'rows' | 'bulk'>('rows');
+  const [editBulkText, setEditBulkText] = useState('');
+  const [editError, setEditError] = useState('');
 
   const parsedWords = useMemo(() => {
     if (importMethod === 'pick') {
@@ -154,6 +166,112 @@ export const CustomLessonsView: React.FC<Props> = ({
     setPickedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
+  const formatWordsToBulk = (words: VocabEntry[]) =>
+    words
+      .map((w) => `${w.word} | ${w.reading} | ${w.hanviet || '-'} | ${w.meaning}`)
+      .join('\n');
+
+  const startEditingLesson = (lesson: CustomLesson) => {
+    soundEngine.playTap();
+    setCreating(false);
+    setEditingLessonId(lesson.id);
+    setEditTitle(lesson.title);
+    setEditDesc(lesson.description);
+    setEditWords(lesson.words.map((w) => ({ ...w })));
+    setEditBulkText(formatWordsToBulk(lesson.words));
+    setEditTab('rows');
+    setEditError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const switchEditTab = (nextTab: 'rows' | 'bulk') => {
+    soundEngine.playTap();
+    if (nextTab === 'bulk' && editTab === 'rows') {
+      setEditBulkText(formatWordsToBulk(editWords));
+    } else if (nextTab === 'rows' && editTab === 'bulk') {
+      const parsed = parseLessonText(editBulkText, vocab);
+      setEditWords(parsed);
+    }
+    setEditTab(nextTab);
+  };
+
+  const handleEditWordField = (
+    idx: number,
+    field: 'word' | 'reading' | 'hanviet' | 'meaning',
+    value: string
+  ) => {
+    setEditWords((prev) => {
+      const copy = [...prev];
+      copy[idx] = { ...copy[idx], [field]: value };
+      return copy;
+    });
+  };
+
+  const handleAddBlankRow = () => {
+    soundEngine.playTap();
+    setEditWords((prev) => [
+      ...prev,
+      {
+        id: 100000 + Math.floor(Math.random() * 800000),
+        word: '',
+        frequency: 1,
+        hanviet: '',
+        reading: '',
+        meaning: '',
+        topic: 'study',
+        scriptType: 'kanji',
+      },
+    ]);
+  };
+
+  const handleRemoveEditRow = (idx: number) => {
+    soundEngine.playTap();
+    setEditWords((prev) => prev.filter((_, i) => i !== idx));
+  };
+
+  const handleSaveEditLesson = (e: React.FormEvent) => {
+    e.preventDefault();
+    setEditError('');
+    if (!editingLessonId) return;
+    if (!editTitle.trim()) {
+      setEditError('Tên bài học không được để trống.');
+      return;
+    }
+
+    const finalWords =
+      editTab === 'bulk'
+        ? parseLessonText(editBulkText, vocab)
+        : editWords
+            .map((w) => ({
+              ...w,
+              word: w.word.trim(),
+              reading: w.reading.trim() || w.word.trim(),
+              hanviet: w.hanviet.trim(),
+              meaning: w.meaning.trim(),
+            }))
+            .filter((w) => w.word.length > 0 && w.meaning.length > 0);
+
+    if (finalWords.length === 0) {
+      setEditError('Bài học cần ít nhất 1 từ có đủ Từ vựng và Nghĩa.');
+      return;
+    }
+
+    const updatedLessons = lessons.map((l) =>
+      l.id === editingLessonId
+        ? {
+            ...l,
+            title: editTitle.trim(),
+            description: editDesc.trim() || `${finalWords.length} từ vựng`,
+            words: finalWords,
+          }
+        : l
+    );
+
+    soundEngine.playCelebration();
+    onSaveLessons(updatedLessons);
+    setEditingLessonId(null);
+  };
+
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* Header Bar */}
@@ -179,6 +297,174 @@ export const CustomLessonsView: React.FC<Props> = ({
           {creating ? 'Đóng khung tạo' : 'Import bài học mới'}
         </button>
       </div>
+
+      {/* Edit Existing Lesson Form */}
+      {editingLessonId && (
+        <form
+          onSubmit={handleSaveEditLesson}
+          className="sketch-card rounded-3xl p-5 sm:p-6 space-y-4 border-2 border-[var(--accent-pink)]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl font-extrabold text-[var(--accent-pink)] flex items-center gap-2">
+              <Pencil className="w-4 h-4" />
+              Chỉnh sửa bài học
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTap();
+                setEditingLessonId(null);
+              }}
+              className="p-1.5 rounded-full bg-[var(--bg-soft)] text-[var(--ink-muted)] hover:text-[var(--accent-pink)] cursor-pointer"
+              title="Đóng chỉnh sửa"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                Tên bài học *
+              </label>
+              <input
+                type="text"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl border-[1.5px] border-[var(--border-sketch)] bg-[var(--bg-paper)] text-sm focus:outline-none focus:border-[var(--accent-pink)]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-[var(--ink-muted)] mb-1">
+                Mô tả ngắn
+              </label>
+              <input
+                type="text"
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+                className="w-full px-3.5 py-2 rounded-xl border-[1.5px] border-[var(--border-sketch)] bg-[var(--bg-paper)] text-sm focus:outline-none focus:border-[var(--accent-pink)]"
+              />
+            </div>
+          </div>
+
+          <div className="flex gap-2 p-1 rounded-xl bg-[var(--bg-soft)]">
+            <button
+              type="button"
+              onClick={() => switchEditTab('rows')}
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer ${
+                editTab === 'rows'
+                  ? 'bg-[var(--bg-card)] text-[var(--accent-pink)] shadow-xs'
+                  : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              ✏️ Sửa từng từ ({editWords.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => switchEditTab('bulk')}
+              className={`flex-1 py-2 px-3 rounded-lg text-xs font-bold cursor-pointer ${
+                editTab === 'bulk'
+                  ? 'bg-[var(--bg-card)] text-[var(--accent-pink)] shadow-xs'
+                  : 'text-[var(--ink-muted)]'
+              }`}
+            >
+              📋 Sửa nhanh dạng văn bản
+            </button>
+          </div>
+
+          {editTab === 'rows' ? (
+            <div className="space-y-2.5">
+              <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+                {editWords.map((w, idx) => (
+                  <div
+                    key={`${w.id}_${idx}`}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 p-2.5 rounded-xl bg-[var(--bg-paper)] border border-[var(--border-sketch)] items-center"
+                  >
+                    <input
+                      type="text"
+                      value={w.word}
+                      onChange={(e) => handleEditWordField(idx, 'word', e.target.value)}
+                      placeholder="Từ vựng (Kanji)"
+                      className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-[var(--border-sketch)] bg-[var(--bg-card)] font-jp text-sm font-bold"
+                    />
+                    <input
+                      type="text"
+                      value={w.reading}
+                      onChange={(e) => handleEditWordField(idx, 'reading', e.target.value)}
+                      placeholder="Hiragana"
+                      className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-[var(--border-sketch)] bg-[var(--bg-card)] font-jp text-sm"
+                    />
+                    <input
+                      type="text"
+                      value={w.hanviet}
+                      onChange={(e) => handleEditWordField(idx, 'hanviet', e.target.value)}
+                      placeholder="Hán Việt"
+                      className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-[var(--border-sketch)] bg-[var(--bg-card)] text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={w.meaning}
+                      onChange={(e) => handleEditWordField(idx, 'meaning', e.target.value)}
+                      placeholder="Nghĩa tiếng Việt"
+                      className="sm:col-span-3 px-2.5 py-1.5 rounded-lg border border-[var(--border-sketch)] bg-[var(--bg-card)] text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveEditRow(idx)}
+                      title="Xóa từ này"
+                      className="sm:col-span-1 p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-rose-500 justify-self-end sm:justify-self-center cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleAddBlankRow}
+                className="btn-outline px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Thêm 1 từ mới
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <div className="text-xs font-hand text-[var(--ink-muted)]">
+                Mỗi dòng 1 từ: <code>Từ vựng | Hiragana | Hán Việt | Nghĩa</code> (có thể dán thêm từ mới vào đây)
+              </div>
+              <textarea
+                rows={8}
+                value={editBulkText}
+                onChange={(e) => setEditBulkText(e.target.value)}
+                className="w-full p-3.5 rounded-2xl border-[1.5px] border-[var(--border-sketch)] bg-[var(--bg-paper)] font-jp text-sm focus:outline-none focus:border-[var(--accent-pink)]"
+              />
+            </div>
+          )}
+
+          {editError && <p className="text-xs font-bold text-rose-500">{editError}</p>}
+
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playTap();
+                setEditingLessonId(null);
+              }}
+              className="btn-outline px-4 py-2.5 rounded-xl text-sm font-bold cursor-pointer"
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              className="btn-primary px-5 py-2.5 rounded-xl text-sm font-bold inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Save className="w-4 h-4" />
+              Lưu thay đổi
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Create / Import Form */}
       {creating && (
@@ -415,6 +701,14 @@ export const CustomLessonsView: React.FC<Props> = ({
                       </p>
                     </div>
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditingLesson(lesson)}
+                        title="Chỉnh sửa bài học"
+                        className="p-1.5 rounded-lg text-[var(--ink-muted)] hover:text-[var(--accent-pink)] cursor-pointer"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleExportLesson(lesson)}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Moon, Sun, Volume2, VolumeX, Flame, X, BookOpen, Cloud, Maximize2, Minimize2 } from 'lucide-react';
 import rawVocab from './data/n3_vocab.json';
-import { AppTab, CustomLesson, Rating, TopicId, UserProfile, VocabEntry } from './types';
+import { AppTab, Rating, TopicId, UserProfile, VocabEntry } from './types';
 import { CAT_COLLECTION } from './data/topics';
 import { evaluateWordReview, getTodayStr, updateStreakAndHistory } from './services/srs';
 import { storageService, SyncStatus } from './services/storage';
@@ -25,7 +25,7 @@ export function App() {
   const [guestTheme, setGuestTheme] = useState<'light' | 'dark'>('light');
   const [navTopic, setNavTopic] = useState<TopicId | 'all'>('all');
   const [navMinFreq, setNavMinFreq] = useState<number>(0);
-  const [activeLesson, setActiveLesson] = useState<CustomLesson | null>(null);
+  const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [liveCombo, setLiveCombo] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
   const [expanded, setExpanded] = useState<boolean>(() => {
@@ -218,6 +218,9 @@ export function App() {
     ['profile', 'Hồ sơ'],
   ];
 
+  const activeLesson = activeLessonId
+    ? (user.customLessons ?? []).find((l) => l.id === activeLessonId) ?? null
+    : null;
   const studyPool = activeLesson ? activeLesson.words : vocabData;
 
   return (
@@ -375,7 +378,7 @@ export function App() {
                 type="button"
                 onClick={() => {
                   soundEngine.playTap();
-                  setActiveLesson(null);
+                  setActiveLessonId(null);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-card)] text-[var(--ink-primary)] hover:text-[var(--accent-pink)] cursor-pointer shrink-0"
               >
@@ -432,7 +435,7 @@ export function App() {
               vocab={vocabData}
               onSaveLessons={(lessons) => persistUser({ ...user, customLessons: lessons })}
               onStartLessonMode={(lesson, targetTab) => {
-                setActiveLesson(lesson);
+                setActiveLessonId(lesson.id);
                 setLiveCombo(0);
                 setTab(targetTab);
               }}
