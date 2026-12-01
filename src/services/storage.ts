@@ -408,6 +408,69 @@ class HybridStorageService implements StorageAdapter {
     await this.local.logout();
   }
 
+  private async invokeResetFunction(payload: {
+    action: 'verify' | 'reset';
+    email: string;
+    passcode: string;
+    newPassword?: string;
+  }): Promise<void> {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      throw new Error('Tính năng đặt lại mật khẩu bằng passcode chỉ hỗ trợ tài khoản Cloud Supabase.');
+    }
+
+    const { data, error } = await supabase.functions.invoke('reset-password-passcode', {
+      body: payload,
+    });
+
+    if (error) {
+      // Extract JSON error body from FunctionsHttpError if available
+      const ctx = (error as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        try {
+          const body = (await ctx.json()) as { error?: string };
+          if (body?.error) throw new Error(body.error);
+        } catch (inner) {
+          if (inner instanceof Error && inner.message !== 'Unexpected end of JSON input') {
+            throw inner;
+          }
+        }
+      }
+      throw new Error(error.message || 'Không thể kết nối máy chủ đặt lại mật khẩu.');
+    }
+
+    if (data && typeof data === 'object' && 'error' in data && (data as { error?: string }).error) {
+      throw new Error((data as { error: string }).error);
+    }
+  }
+
+  async verifyResetPasscode(email: string, passcode: string): Promise<void> {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Vui lòng nhập địa chỉ Email đã đăng ký.');
+    }
+    if (!passcode.trim()) {
+      throw new Error('Vui lòng nhập passcode.');
+    }
+    await this.invokeResetFunction({ action: 'verify', email: cleanEmail, passcode: passcode.trim() });
+  }
+
+  async resetPasswordWithPasscode(
+    email: string,
+    passcode: string,
+    newPassword: string
+  ): Promise<void> {
+    if (newPassword.length < 6) {
+      throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+    }
+    await this.invokeResetFunction({
+      action: 'reset',
+      email: email.trim().toLowerCase(),
+      passcode: passcode.trim(),
+      newPassword,
+    });
+  }
+
   async saveUser(user: UserProfile): Promise<void> {
     const stamped: UserProfile = {
       ...user,
