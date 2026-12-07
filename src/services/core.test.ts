@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import rawVocab from '../data/n3_vocab.json';
 import { VocabEntry } from '../types';
-import { romajiToHiragana, normalizeReading } from './romaji';
+import { romajiToHiragana, romajiToKatakana, normalizeReading } from './romaji';
 import { parseLessonText } from './lessonParser';
 import { mergeUserProfiles } from './cloudMerge';
 import {
@@ -27,16 +27,18 @@ describe('N3 Vocabulary Dataset', () => {
 });
 
 describe('Romaji to Hiragana Converter', () => {
-  it('converts common N3 words cleanly', () => {
+  it('converts common N3 words cleanly to Hiragana and Katakana', () => {
     expect(romajiToHiragana('yoyaku', true)).toBe('よやく');
     expect(romajiToHiragana('sanka', true)).toBe('さんか');
     expect(romajiToHiragana('shuppatsu', true)).toBe('しゅっぱつ');
     expect(romajiToHiragana('kakunin', true)).toBe('かくにん');
+    expect(romajiToKatakana('resutoran', true)).toBe('レストラン');
+    expect(romajiToKatakana('kandenchi', true)).toBe('カンデンチ');
   });
 
-  it('normalizes katakana and spaces', () => {
+  it('normalizes katakana, full-width spaces, and spaces', () => {
     expect(normalizeReading('レストラン')).toBe('れすとらん');
-    expect(normalizeReading(' よ や く ')).toBe('よやく');
+    expect(normalizeReading(' よ　や く ')).toBe('よやく');
   });
 });
 

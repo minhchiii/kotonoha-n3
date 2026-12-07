@@ -130,11 +130,27 @@ export function romajiToHiragana(input: string, finalize = false): string {
 }
 
 /**
+ * Converts Hiragana characters to Katakana (preserves Kanji and other chars).
+ */
+export function hiraganaToKatakana(input: string): string {
+  return input.replace(/[\u3041-\u3096]/g, (ch) =>
+    String.fromCharCode(ch.charCodeAt(0) + 0x60)
+  );
+}
+
+/**
+ * Live-converts Romaji input into Katakana while typing.
+ */
+export function romajiToKatakana(input: string, finalize = false): string {
+  return hiraganaToKatakana(romajiToHiragana(input, finalize));
+}
+
+/**
  * Normalizes Katakana/Hiragana & whitespace for fair comparison in Typing Challenge.
  */
 export function normalizeReading(s: string): string {
   return s
     .trim()
-    .replace(/[\s・〜～]/g, '')
+    .replace(/[\s\u3000・〜～]/g, '')
     .replace(/[\u30a1-\u30f6]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x60));
 }

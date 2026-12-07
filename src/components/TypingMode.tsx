@@ -4,7 +4,7 @@ import { Volume2, Lightbulb, Flame, ArrowRight, RotateCcw } from 'lucide-react';
 import { Rating, TopicId, UserProfile, VocabEntry } from '../types';
 import { TOPICS } from '../data/topics';
 import { buildStudySession } from '../services/srs';
-import { normalizeReading, romajiToHiragana } from '../services/romaji';
+import { normalizeReading, romajiToHiragana, romajiToKatakana } from '../services/romaji';
 import { soundEngine, speakJapanese } from '../services/soundEffects';
 import { RealPhotoFrame } from './RealPhotoFrame';
 
@@ -17,6 +17,7 @@ interface Props {
 
 export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboChange }) => {
   const [topic, setTopic] = useState<TopicId | 'all'>('all');
+  const [inputMode, setInputMode] = useState<'hiragana' | 'katakana' | 'ime'>('hiragana');
   const [queue, setQueue] = useState<VocabEntry[]>(() =>
     buildStudySession(vocab, user.progress, { limit: 10, mode: 'smart' })
   );
@@ -27,6 +28,7 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
   const [combo, setCombo] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const isComposingRef = useRef(false);
 
   const current = queue[idx];
   const isDone = queue.length > 0 && idx >= queue.length;
@@ -49,14 +51,42 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
     setCorrectCount(0);
   };
 
+  const convertValue = (val: string, finalize = false) => {
+    if (inputMode === 'ime') return val;
+    if (inputMode === 'katakana') return romajiToKatakana(val, finalize);
+    return romajiToHiragana(val, finalize);
+  };
+
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (status !== 'idle') return;
     soundEngine.playKeyTick();
-    setInput(romajiToHiragana(e.target.value, false));
+    if (isComposingRef.current || inputMode === 'ime') {
+      setInput(e.target.value);
+      return;
+    }
+    setInput(convertValue(e.target.value, false));
+  };
+
+  const handleCompositionStart = () => {
+    isComposingRef.current = true;
+  };
+
+  const handleCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
+    isComposingRef.current = false;
+    if (inputMode !== 'ime') {
+      // Preserve committed Kanji/Katakana from OS Japanese IME while converting stray ASCII if any
+      const val = e.currentTarget.value;
+      if (/[a-z]/i.test(val)) {
+        setInput(convertValue(val, false));
+      } else {
+        setInput(val);
+      }
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isComposingRef.current) return;
     if (!current) return;
 
     if (status !== 'idle') {
@@ -64,13 +94,17 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
       return;
     }
 
-    const finalized = romajiToHiragana(input, true);
+    const finalized = convertValue(input, true);
     setInput(finalized);
 
     const userAns = normalizeReading(finalized);
-    const target = normalizeReading(current.reading);
+    const targetReading = normalizeReading(current.reading);
+    const targetWord = normalizeReading(current.word);
 
-    if (userAns === target || (current.word && finalized.trim() === current.word)) {
+    if (
+      (userAns.length > 0 && (userAns === targetReading || userAns === targetWord)) ||
+      (current.word && finalized.trim() === current.word.trim())
+    ) {
       const nextCombo = combo + 1;
       setCombo(nextCombo);
       onComboChange(nextCombo);
@@ -109,7 +143,7 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
   return (
     <div className="max-w-2xl mx-auto space-y-5">
       <div className="sketch-card rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             value={topic}
             onChange={(e) => {
@@ -126,9 +160,33 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
               </option>
             ))}
           </select>
-          <span className="text-xs font-hand text-[var(--ink-muted)] hidden sm:inline">
-            Gõ Romaji tự chuyển thành Hiragana (vd: yoyaku → よやく)
-          </span>
+
+          <div className="inline-flex rounded-xl p-0.5 bg-[var(--bg-soft)] border border-[var(--border-sketch)]">
+            {(
+              [
+                ['hiragana', 'あ Hiragana'],
+                ['katakana', 'ア Katakana'],
+                ['ime', '漢 Kanji / IME'],
+              ] as const
+            ).map(([m, label]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  setInputMode(m);
+                  inputRef.current?.focus();
+                }}
+                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  inputMode === m
+                    ? 'bg-[var(--bg-card)] text-[var(--accent-pink)] shadow-xs'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {combo > 0 && (
@@ -160,7 +218,7 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
       ) : current ? (
         <form onSubmit={handleSubmit} className="sketch-card rounded-3xl p-6 sm:p-8 space-y-5">
           <div className="flex items-center justify-between text-xs font-bold text-[var(--ink-muted)]">
-            <span>Từ {idx + 1}/{queue.length} • Gõ Hiragana</span>
+            <span>Từ {idx + 1}/{queue.length} • Gõ Hiragana / Katakana / Kanji</span>
             <span>🔥 Tần suất: {current.frequency} lần</span>
           </div>
 
@@ -175,15 +233,9 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
                 {current.meaning}
               </div>
 
-              {current.hanviet && (
-                <div className="text-xs font-bold text-[var(--accent-pink)]">
-                  Hán Việt: {current.hanviet}
-                </div>
-              )}
-
               {showHint && (
                 <div className="text-sm font-jp font-bold text-amber-600 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-3 py-1 rounded-lg inline-block">
-                  Gợi ý: {current.word} ({current.reading.slice(0, 2)}…)
+                  Gợi ý: {current.word.slice(0, 1)}… ({current.reading.slice(0, 2)}…)
                 </div>
               )}
             </div>
@@ -196,7 +248,20 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
                 type="text"
                 value={input}
                 onChange={handleInputChange}
-                placeholder="Gõ hiragana hoặc romaji (vd: yoyaku)..."
+                onCompositionStart={handleCompositionStart}
+                onCompositionEnd={handleCompositionEnd}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.nativeEvent.isComposing || isComposingRef.current)) {
+                    e.preventDefault();
+                  }
+                }}
+                placeholder={
+                  inputMode === 'ime'
+                    ? 'Gõ trực tiếp chữ Hán (Kanji), Katakana hoặc Hiragana...'
+                    : inputMode === 'katakana'
+                    ? 'Gõ Katakana hoặc Romaji (vd: resutoran → レストラン)...'
+                    : 'Gõ Hiragana, Kanji (bộ gõ Nhật) hoặc Romaji...'
+                }
                 disabled={status !== 'idle'}
                 className={`flex-1 px-4 py-3.5 rounded-2xl border-2 font-jp text-xl font-bold text-center focus:outline-none transition-colors ${
                   status === 'correct'
@@ -232,6 +297,11 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
                   {current.word}{' '}
                   <span className="text-[var(--accent-pink)] text-xl">({current.reading})</span>
                 </div>
+                {current.hanviet && (
+                  <div className="text-xs font-bold text-[var(--ink-muted)] mt-0.5">
+                    Hán Việt / Ghi chú: {current.hanviet}
+                  </div>
+                )}
               </div>
               <button
                 type="button"
