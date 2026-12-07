@@ -424,6 +424,10 @@ export function App() {
             <TypingMode
               key={activeLesson?.id ?? 'n3_typing'}
               vocab={studyPool}
+              dictionary={[
+                ...vocabData,
+                ...(user.customLessons ?? []).flatMap((l) => l.words),
+              ]}
               user={user}
               onRateWord={handleRateWord}
               onComboChange={setLiveCombo}

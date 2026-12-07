@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import rawVocab from '../data/n3_vocab.json';
 import { VocabEntry } from '../types';
-import { romajiToHiragana, romajiToKatakana, normalizeReading } from './romaji';
+import {
+  romajiToHiragana,
+  romajiToKatakana,
+  normalizeReading,
+  findKanjiCandidates,
+  isJapaneseAnswerMatch,
+} from './romaji';
+import { getRealImageForWord } from './realImageService';
 import { parseLessonText } from './lessonParser';
 import { mergeUserProfiles } from './cloudMerge';
 import {
@@ -39,6 +46,72 @@ describe('Romaji to Hiragana Converter', () => {
   it('normalizes katakana, full-width spaces, and spaces', () => {
     expect(normalizeReading('レストラン')).toBe('れすとらん');
     expect(normalizeReading(' よ　や く ')).toBe('よやく');
+  });
+
+  it('handles live keystroke-by-keystroke typing (including nn+vowel, tch, Telex, Katakana, and Kanji IME)', () => {
+    const typeLive = (keys: string, mode: 'hira' | 'kata' = 'hira') => {
+      let buf = '';
+      for (const k of keys) {
+        buf = mode === 'kata' ? romajiToKatakana(buf + k, false) : romajiToHiragana(buf + k, false);
+      }
+      return mode === 'kata' ? romajiToKatakana(buf, true) : romajiToHiragana(buf, true);
+    };
+
+    expect(typeLive('annai')).toBe('あんない');
+    expect(typeLive('annnai')).toBe('あんない');
+    expect(typeLive('onna')).toBe('おんな');
+    expect(typeLive('kantan')).toBe('かんたん');
+    expect(typeLive('kantann')).toBe('かんたん');
+    expect(typeLive('matcha')).toBe('まっちゃ');
+    expect(typeLive('ryuugaku')).toBe('りゅうがく');
+    expect(typeLive('sanka', 'kata')).toBe('サンカ');
+    expect(typeLive('resutoran', 'kata')).toBe('レストラン');
+
+    // Accidental Vietnamese Telex recovery
+    expect(romajiToHiragana('ảuku', true)).toBe('あるく');
+    expect(romajiToHiragana('áhita', true)).toBe('あした');
+    expect(romajiToHiragana('ôkii', true)).toBe('おおきい');
+
+    // Built-in Web Kanji IME lookup
+    const sankaCands = findKanjiCandidates('sanka', vocab);
+    expect(sankaCands.some((c) => c.word === '参加')).toBe(true);
+    const ryuuCands = findKanjiCandidates('りゅうがく', vocab);
+    expect(ryuuCands[0]?.word).toBe('留学');
+
+    // Answer matching across Hiragana, Katakana, Kanji, and loanword long vowels
+    const sankaEntry = vocab.find((v) => v.word === '参加')!;
+    expect(isJapaneseAnswerMatch('さんか', sankaEntry)).toBe(true);
+    expect(isJapaneseAnswerMatch('サンカ', sankaEntry)).toBe(true);
+    expect(isJapaneseAnswerMatch('参加', sankaEntry)).toBe(true);
+
+    const ankeetoEntry = vocab.find((v) => v.word === 'アンケート')!;
+    expect(isJapaneseAnswerMatch('アンケート', ankeetoEntry)).toBe(true);
+    expect(isJapaneseAnswerMatch('あんけーと', ankeetoEntry)).toBe(true);
+    expect(isJapaneseAnswerMatch('あんけえと', ankeetoEntry)).toBe(true);
+    expect(isJapaneseAnswerMatch('アンケエト', ankeetoEntry)).toBe(true);
+  });
+});
+
+describe('Fluent 3D Clay Illustration Matcher', () => {
+  it('resolves clean 3D illustration URLs for N3 and custom words', async () => {
+    const batteryWord: VocabEntry = {
+      id: 999001,
+      word: '乾電池',
+      reading: 'かんでんち',
+      hanviet: '',
+      meaning: 'pin khô',
+      frequency: 1,
+      topic: 'daily',
+      scriptType: 'kanji',
+    };
+    const img = await getRealImageForWord(batteryWord);
+    expect(img.emoji).toBe('🔋');
+    expect(img.url).toContain('1f50b.webp');
+
+    const ryuugaku = vocab.find((v) => v.word === '留学')!;
+    const img2 = await getRealImageForWord(ryuugaku);
+    expect(img2.emoji).toBe('🎓');
+    expect(img2.url).toContain('1f393.webp');
   });
 });
 

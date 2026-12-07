@@ -1,28 +1,54 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Volume2, Lightbulb, Flame, ArrowRight, RotateCcw } from 'lucide-react';
 import { Rating, TopicId, UserProfile, VocabEntry } from '../types';
 import { TOPICS } from '../data/topics';
 import { buildStudySession } from '../services/srs';
-import { normalizeReading, romajiToHiragana, romajiToKatakana } from '../services/romaji';
+import {
+  findKanjiCandidates,
+  hiraganaToKatakana,
+  isJapaneseAnswerMatch,
+  normalizeReading,
+  romajiToHiragana,
+  romajiToKatakana,
+} from '../services/romaji';
 import { soundEngine, speakJapanese } from '../services/soundEffects';
 import { RealPhotoFrame } from './RealPhotoFrame';
 
 interface Props {
   vocab: VocabEntry[];
+  dictionary?: VocabEntry[];
   user: UserProfile;
   onRateWord: (wordId: number, rating: Rating, xpEarned: number, isTypingCorrect?: boolean) => void;
   onComboChange: (combo: number) => void;
 }
 
-export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboChange }) => {
+export const TypingMode: React.FC<Props> = ({
+  vocab,
+  dictionary,
+  user,
+  onRateWord,
+  onComboChange,
+}) => {
+  const fullDict = useMemo(() => {
+    if (!dictionary) return vocab;
+    const map = new Map<string, VocabEntry>();
+    for (const w of vocab) map.set(`${w.word}_${w.reading}`, w);
+    for (const w of dictionary) {
+      const key = `${w.word}_${w.reading}`;
+      if (!map.has(key)) map.set(key, w);
+    }
+    return Array.from(map.values());
+  }, [vocab, dictionary]);
+
   const [topic, setTopic] = useState<TopicId | 'all'>('all');
-  const [inputMode, setInputMode] = useState<'hiragana' | 'katakana' | 'ime'>('hiragana');
+  const [inputMode, setInputMode] = useState<'hiragana' | 'katakana' | 'kanji'>('hiragana');
   const [queue, setQueue] = useState<VocabEntry[]>(() =>
     buildStudySession(vocab, user.progress, { limit: 10, mode: 'smart' })
   );
   const [idx, setIdx] = useState(0);
   const [input, setInput] = useState('');
+  const [selectedCandidateIdx, setSelectedCandidateIdx] = useState(0);
   const [showHint, setShowHint] = useState(false);
   const [status, setStatus] = useState<'idle' | 'correct' | 'wrong'>('idle');
   const [combo, setCombo] = useState(0);
@@ -44,6 +70,7 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
     setQueue(cards);
     setIdx(0);
     setInput('');
+    setSelectedCandidateIdx(0);
     setShowHint(false);
     setStatus('idle');
     setCombo(0);
@@ -51,20 +78,55 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
     setCorrectCount(0);
   };
 
-  const convertValue = (val: string, finalize = false) => {
-    if (inputMode === 'ime') return val;
-    if (inputMode === 'katakana') return romajiToKatakana(val, finalize);
+  const convertValue = (val: string, mode = inputMode, finalize = false) => {
+    if (mode === 'katakana') return romajiToKatakana(val, finalize);
+    // Both 'hiragana' and 'kanji' convert Romaji -> Hiragana live so Kanji candidates appear!
     return romajiToHiragana(val, finalize);
+  };
+
+  // Live built-in Kanji IME candidates (active in 'kanji' mode, or whenever user types kana)
+  const kanjiCandidates = useMemo(() => {
+    if (status !== 'idle' || inputMode !== 'kanji') return [];
+    return findKanjiCandidates(input, fullDict, 6);
+  }, [input, inputMode, fullDict, status]);
+
+  useEffect(() => {
+    setSelectedCandidateIdx(0);
+  }, [kanjiCandidates.length, input]);
+
+  const commitKanjiCandidate = (candidate: VocabEntry) => {
+    soundEngine.playTap();
+    setInput(candidate.word);
+    inputRef.current?.focus();
+  };
+
+  const handleModeSwitch = (nextMode: 'hiragana' | 'katakana' | 'kanji') => {
+    soundEngine.playTap();
+    setInputMode(nextMode);
+    if (input && status === 'idle') {
+      // Smoothly convert existing kana in the box if switching between Hiragana/Kanji and Katakana
+      const hasKanji = /[\u4e00-\u9faf]/.test(input);
+      if (!hasKanji) {
+        if (nextMode === 'katakana') {
+          setInput(hiraganaToKatakana(romajiToHiragana(input, false)));
+        } else {
+          setInput(normalizeReading(romajiToHiragana(input, false)));
+        }
+      }
+    }
+    inputRef.current?.focus();
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (status !== 'idle') return;
     soundEngine.playKeyTick();
-    if (isComposingRef.current || inputMode === 'ime') {
+    const nativeComposing = (e.nativeEvent as InputEvent | undefined)?.isComposing;
+    if (isComposingRef.current || nativeComposing) {
+      // Do NOT touch value mid-IME composition so OS Japanese IME Kanji conversion works natively!
       setInput(e.target.value);
       return;
     }
-    setInput(convertValue(e.target.value, false));
+    setInput(convertValue(e.target.value, inputMode, false));
   };
 
   const handleCompositionStart = () => {
@@ -73,13 +135,40 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
 
   const handleCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
     isComposingRef.current = false;
-    if (inputMode !== 'ime') {
-      // Preserve committed Kanji/Katakana from OS Japanese IME while converting stray ASCII if any
-      const val = e.currentTarget.value;
-      if (/[a-z]/i.test(val)) {
-        setInput(convertValue(val, false));
-      } else {
-        setInput(val);
+    const val = e.currentTarget.value;
+    // If user used an OS Japanese IME to commit Kanji/Kana, keep it intact; only convert leftover ASCII
+    if (/^[a-z'-]+$/i.test(val)) {
+      setInput(convertValue(val, inputMode, false));
+    } else {
+      setInput(val);
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || isComposingRef.current) {
+      if (e.key === 'Enter') e.preventDefault();
+      return;
+    }
+
+    if (status === 'idle' && inputMode === 'kanji' && kanjiCandidates.length > 0) {
+      // Spacebar commits or cycles Kanji candidate just like real Japanese IME!
+      if (e.key === ' ') {
+        e.preventDefault();
+        commitKanjiCandidate(kanjiCandidates[selectedCandidateIdx] ?? kanjiCandidates[0]);
+        return;
+      }
+      if (e.key === 'ArrowRight' || e.key === 'Tab') {
+        e.preventDefault();
+        setSelectedCandidateIdx((prev) => (prev + 1) % kanjiCandidates.length);
+        return;
+      }
+      if (e.key >= '1' && e.key <= '6') {
+        const numIdx = Number(e.key) - 1;
+        if (kanjiCandidates[numIdx]) {
+          e.preventDefault();
+          commitKanjiCandidate(kanjiCandidates[numIdx]);
+          return;
+        }
       }
     }
   };
@@ -94,17 +183,11 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
       return;
     }
 
-    const finalized = convertValue(input, true);
+    const hasKanji = /[\u4e00-\u9faf]/.test(input);
+    const finalized = hasKanji ? input.trim() : convertValue(input, inputMode, true);
     setInput(finalized);
 
-    const userAns = normalizeReading(finalized);
-    const targetReading = normalizeReading(current.reading);
-    const targetWord = normalizeReading(current.word);
-
-    if (
-      (userAns.length > 0 && (userAns === targetReading || userAns === targetWord)) ||
-      (current.word && finalized.trim() === current.word.trim())
-    ) {
+    if (isJapaneseAnswerMatch(finalized, current)) {
       const nextCombo = combo + 1;
       setCombo(nextCombo);
       onComboChange(nextCombo);
@@ -130,6 +213,7 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
     const nextIdx = idx + 1;
     setIdx(nextIdx);
     setInput('');
+    setSelectedCandidateIdx(0);
     setShowHint(false);
     setStatus('idle');
     if (nextIdx >= queue.length) {
@@ -166,17 +250,13 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
               [
                 ['hiragana', 'あ Hiragana'],
                 ['katakana', 'ア Katakana'],
-                ['ime', '漢 Kanji / IME'],
+                ['kanji', '漢 Kanji'],
               ] as const
             ).map(([m, label]) => (
               <button
                 key={m}
                 type="button"
-                onClick={() => {
-                  soundEngine.playTap();
-                  setInputMode(m);
-                  inputRef.current?.focus();
-                }}
+                onClick={() => handleModeSwitch(m)}
                 className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   inputMode === m
                     ? 'bg-[var(--bg-card)] text-[var(--accent-pink)] shadow-xs'
@@ -204,7 +284,7 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
             Hoàn thành: {correctCount}/{queue.length} từ chính xác!
           </h2>
           <p className="font-hand text-base text-[var(--ink-muted)]">
-            Gõ lại cách đọc Hiragana là cách kích hoạt trí nhớ chủ động cực mạnh đó!
+            Gõ từ bằng Hiragana, Katakana hoặc chọn chữ Kanji giúp não khắc sâu mặt chữ cực nhanh!
           </p>
           <button
             type="button"
@@ -241,7 +321,7 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
             </div>
           </div>
 
-          <div className="space-y-2">
+          <div className="space-y-2.5">
             <div className="flex gap-2">
               <input
                 ref={inputRef}
@@ -250,17 +330,16 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
                 onChange={handleInputChange}
                 onCompositionStart={handleCompositionStart}
                 onCompositionEnd={handleCompositionEnd}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && (e.nativeEvent.isComposing || isComposingRef.current)) {
-                    e.preventDefault();
-                  }
-                }}
+                onKeyDown={handleKeyDown}
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
                 placeholder={
-                  inputMode === 'ime'
-                    ? 'Gõ trực tiếp chữ Hán (Kanji), Katakana hoặc Hiragana...'
+                  inputMode === 'kanji'
+                    ? 'Gõ romaji (vd: sanka) rồi bấm Space / chọn chữ Hán bên dưới...'
                     : inputMode === 'katakana'
-                    ? 'Gõ Katakana hoặc Romaji (vd: resutoran → レストラン)...'
-                    : 'Gõ Hiragana, Kanji (bộ gõ Nhật) hoặc Romaji...'
+                    ? 'Gõ Romaji tự chuyển sang Katakana (vd: sanka → サンカ)...'
+                    : 'Gõ Romaji tự chuyển sang Hiragana (vd: sanka → さんか)...'
                 }
                 disabled={status !== 'idle'}
                 className={`flex-1 px-4 py-3.5 rounded-2xl border-2 font-jp text-xl font-bold text-center focus:outline-none transition-colors ${
@@ -285,6 +364,48 @@ export const TypingMode: React.FC<Props> = ({ vocab, user, onRateWord, onComboCh
                 </button>
               )}
             </div>
+
+            {/* Built-in Web Kanji IME Candidate Bar */}
+            {status === 'idle' && inputMode === 'kanji' && (
+              <div className="p-2.5 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-sketch)] space-y-1.5">
+                {kanjiCandidates.length > 0 ? (
+                  <>
+                    <div className="text-[11px] font-hand text-[var(--ink-muted)] flex items-center justify-between px-1">
+                      <span>Chọn chữ Kanji (nhấn phím <strong>Space</strong> hoặc số <strong>1–{kanjiCandidates.length}</strong>):</span>
+                      <span className="hidden sm:inline">Tab để đổi chữ</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {kanjiCandidates.map((cand, cIdx) => {
+                        const active = cIdx === selectedCandidateIdx;
+                        return (
+                          <button
+                            key={`${cand.id}_${cand.word}`}
+                            type="button"
+                            onClick={() => commitKanjiCandidate(cand)}
+                            className={`px-3 py-1.5 rounded-xl border text-sm font-jp font-bold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                              active
+                                ? 'border-[var(--accent-pink)] bg-[var(--accent-peach)] text-[var(--ink-primary)] shadow-xs'
+                                : 'border-[var(--border-sketch)] bg-[var(--bg-card)] hover:border-[var(--accent-pink)]'
+                            }`}
+                          >
+                            <span className="text-[11px] text-[var(--accent-pink)] font-extrabold">
+                              {cIdx + 1}.
+                            </span>
+                            <span>{cand.word}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-xs font-hand text-[var(--ink-muted)] px-1">
+                    {/[\u4e00-\u9faf]/.test(input)
+                      ? '✓ Đã chọn chữ Kanji! Nhấn Enter để kiểm tra đáp án.'
+                      : 'Hãy gõ cách đọc bằng Romaji (vd: sanka, ryuugaku) — danh sách chữ Kanji sẽ hiện ngay tại đây để bạn chọn (không cần cài bộ gõ tiếng Nhật)!'}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {status !== 'idle' && (
