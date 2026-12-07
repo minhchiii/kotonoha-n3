@@ -92,26 +92,12 @@ describe('Romaji to Hiragana Converter', () => {
   });
 });
 
-describe('Fluent 3D Clay Illustration Matcher', () => {
-  it('resolves clean 3D illustration URLs for N3 and custom words', async () => {
-    const batteryWord: VocabEntry = {
-      id: 999001,
-      word: '乾電池',
-      reading: 'かんでんち',
-      hanviet: '',
-      meaning: 'pin khô',
-      frequency: 1,
-      topic: 'daily',
-      scriptType: 'kanji',
-    };
-    const img = await getRealImageForWord(batteryWord);
-    expect(img.emoji).toBe('🔋');
-    expect(img.url).toContain('1f50b.webp');
-
-    const ryuugaku = vocab.find((v) => v.word === '留学')!;
-    const img2 = await getRealImageForWord(ryuugaku);
-    expect(img2.emoji).toBe('🎓');
-    expect(img2.url).toContain('1f393.webp');
+describe('Commercial Stock Photo & Custom URL Service', () => {
+  it('resolves live StockSnap/Rawpixel/WP photo URLs for N3 words', async () => {
+    const sanka = vocab.find((v) => v.word === '参加')!;
+    const img = await getRealImageForWord(sanka);
+    expect(img).not.toBeNull();
+    expect(img?.url).toMatch(/^https?:\/\//);
   });
 });
 
