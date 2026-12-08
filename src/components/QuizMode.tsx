@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Volume2, Flame, ArrowRight, RotateCcw } from 'lucide-react';
-import { Rating, TopicId, UserProfile, VocabEntry } from '../types';
+import { Rating, TopicId, UserProfile, VocabEntry, WordProgress } from '../types';
 import { TOPICS } from '../data/topics';
+import { buildStudySession, evaluateWordReview } from '../services/srs';
 import { soundEngine, speakJapanese } from '../services/soundEffects';
 import { RealPhotoFrame } from './RealPhotoFrame';
 
@@ -38,21 +39,37 @@ function shuffle<T>(arr: T[]): T[] {
 function buildQuestionSet(
   vocab: VocabEntry[],
   distractorSource: VocabEntry[],
+  progress: Record<number, WordProgress>,
   format: QuizFormat,
   topic: TopicId | 'all',
   minFreq: number,
-  count = 10
+  count = 10,
+  excludeIds?: Set<number>
 ): Question[] {
-  let pool = vocab.filter((v) => {
-    if (topic !== 'all' && v.topic !== topic) return false;
-    if (v.frequency < minFreq) return false;
-    return true;
+  let chosen = buildStudySession(vocab, progress, {
+    limit: count,
+    topic,
+    minFreq,
+    mode: 'smart',
+    excludeIds,
   });
-  if (pool.length === 0) {
-    pool = vocab;
+
+  if (chosen.length < count) {
+    const picked = new Set(chosen.map((v) => v.id));
+    const cramCandidates = buildStudySession(vocab, progress, {
+      limit: count * 3,
+      topic,
+      minFreq,
+      mode: 'cram',
+    }).filter((v) => !picked.has(v.id));
+    const freshCram = cramCandidates.filter((v) => !excludeIds?.has(v.id));
+    const repeatedCram = cramCandidates.filter((v) => excludeIds?.has(v.id));
+    chosen = [...chosen, ...freshCram, ...repeatedCram].slice(0, count);
   }
 
-  const chosen = shuffle(pool).slice(0, count);
+  if (chosen.length === 0) {
+    chosen = shuffle(vocab).slice(0, count);
+  }
 
   return chosen.map((entry) => {
     let kind: 'mondai1' | 'mondai2' | 'meaning';
@@ -121,16 +138,20 @@ export const QuizMode: React.FC<Props> = ({
   distractorPool,
   user,
   initialTopic = 'all',
-  initialMinFreq = 3,
+  initialMinFreq = 0,
   onRateWord,
   onComboChange,
 }) => {
   const fullDistractors = distractorPool ?? vocab;
+  const progressRef = useRef(user.progress);
+  progressRef.current = user.progress;
+  const completedQuizRef = useRef<Set<number>>(new Set());
+
   const [format, setFormat] = useState<QuizFormat>('mixed');
   const [topic, setTopic] = useState<TopicId | 'all'>(initialTopic);
   const [minFreq, setMinFreq] = useState<number>(initialMinFreq);
   const [questions, setQuestions] = useState<Question[]>(() =>
-    buildQuestionSet(vocab, fullDistractors, 'mixed', initialTopic, initialMinFreq)
+    buildQuestionSet(vocab, fullDistractors, user.progress, 'mixed', initialTopic, initialMinFreq)
   );
   const [idx, setIdx] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
@@ -139,7 +160,18 @@ export const QuizMode: React.FC<Props> = ({
 
   const restart = useCallback(
     (f = format, t = topic, mf = minFreq) => {
-      setQuestions(buildQuestionSet(vocab, fullDistractors, f, t, mf));
+      setQuestions(
+        buildQuestionSet(
+          vocab,
+          fullDistractors,
+          progressRef.current,
+          f,
+          t,
+          mf,
+          10,
+          completedQuizRef.current
+        )
+      );
       setIdx(0);
       setSelectedId(null);
       setScore(0);
@@ -150,6 +182,7 @@ export const QuizMode: React.FC<Props> = ({
   );
 
   useEffect(() => {
+    completedQuizRef.current.clear();
     restart(format, initialTopic, initialMinFreq);
   }, [initialTopic, initialMinFreq, vocab]);
 
@@ -160,7 +193,18 @@ export const QuizMode: React.FC<Props> = ({
     if (selectedId !== null || !current) return;
     setSelectedId(opt.id);
 
+    const rating: Rating = opt.isCorrect ? 'good' : 'again';
+    progressRef.current = {
+      ...progressRef.current,
+      [current.entry.id]: evaluateWordReview(
+        progressRef.current[current.entry.id],
+        current.entry.id,
+        rating
+      ),
+    };
+
     if (opt.isCorrect) {
+      completedQuizRef.current.add(current.entry.id);
       const nextCombo = combo + 1;
       setCombo(nextCombo);
       onComboChange(nextCombo);

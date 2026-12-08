@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Moon, Sun, Volume2, VolumeX, Flame, X, BookOpen, Cloud, Maximize2, Minimize2 } from 'lucide-react';
 import rawVocab from './data/n3_vocab.json';
 import { AppTab, Rating, TopicId, UserProfile, VocabEntry } from './types';
@@ -20,6 +20,8 @@ const vocabData = rawVocab as VocabEntry[];
 
 export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
+  const userRef = useRef<UserProfile | null>(null);
+  const lastLocalSaveRef = useRef<number>(0);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<AppTab>('home');
   const [guestTheme, setGuestTheme] = useState<'light' | 'dark'>('light');
@@ -52,6 +54,7 @@ export function App() {
     storageService.getCurrentUser().then((u) => {
       if (u) {
         soundEngine.enabled = u.sfxEnabled;
+        userRef.current = u;
         setUser(u);
       }
       setLoading(false);
@@ -63,12 +66,18 @@ export function App() {
   useEffect(() => {
     if (!user?.isCloudAccount) return;
     const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        storageService
-          .syncNow(user)
-          .then((merged) => setUser(merged))
-          .catch(() => {});
-      }
+      if (document.visibilityState !== 'visible') return;
+      // Skip immediate pull right after a local save so debounced upsert finishes cleanly
+      if (Date.now() - lastLocalSaveRef.current < 3500) return;
+      const latest = userRef.current;
+      if (!latest?.isCloudAccount) return;
+      storageService
+        .syncNow(latest)
+        .then((merged) => {
+          userRef.current = merged;
+          setUser(merged);
+        })
+        .catch(() => {});
     };
     document.addEventListener('visibilitychange', onVisible);
     return () => document.removeEventListener('visibilitychange', onVisible);
@@ -86,8 +95,18 @@ export function App() {
   }, [activeTheme]);
 
   const persistUser = (updated: UserProfile) => {
+    userRef.current = updated;
+    lastLocalSaveRef.current = Date.now();
     setUser(updated);
-    storageService.saveUser(updated);
+    void storageService.saveUser(updated);
+  };
+
+  const applyUserUpdate = (updater: (prev: UserProfile) => UserProfile): UserProfile | null => {
+    const base = userRef.current;
+    if (!base) return null;
+    const next = updater(base);
+    persistUser(next);
+    return next;
   };
 
   const handleNavigate = (
@@ -106,55 +125,52 @@ export function App() {
     xpEarned: number,
     extraFlag?: boolean
   ) => {
-    if (!user) return;
     const today = getTodayStr();
-    const updatedProgress = evaluateWordReview(user.progress[wordId], wordId, rating, today);
+    applyUserUpdate((prev) => {
+      const updatedProgress = evaluateWordReview(prev.progress[wordId], wordId, rating, today);
+      const nextUser = updateStreakAndHistory(prev, xpEarned, 1);
+      const quests = { ...nextUser.quests };
+      if (tab === 'flashcard') quests.cardsReviewed += 1;
+      if (tab === 'quiz' && extraFlag) quests.quizCorrect += 1;
+      if (tab === 'typing' && extraFlag) quests.typingCorrect += 1;
 
-    let nextUser = updateStreakAndHistory(user, xpEarned, 1);
-    const quests = { ...nextUser.quests };
-    if (tab === 'flashcard') quests.cardsReviewed += 1;
-    if (tab === 'quiz' && extraFlag) quests.quizCorrect += 1;
-    if (tab === 'typing' && extraFlag) quests.typingCorrect += 1;
-
-    nextUser = {
-      ...nextUser,
-      progress: {
-        ...nextUser.progress,
-        [wordId]: updatedProgress,
-      },
-      quests,
-    };
-    persistUser(nextUser);
+      return {
+        ...nextUser,
+        progress: {
+          ...nextUser.progress,
+          [wordId]: updatedProgress,
+        },
+        quests,
+      };
+    });
   };
 
   const handleClaimQuest = (questId: string, xpReward: number) => {
-    if (!user) return;
     soundEngine.playCelebration();
-    const nextUser = {
-      ...user,
-      xp: user.xp + xpReward,
+    applyUserUpdate((prev) => ({
+      ...prev,
+      xp: prev.xp + xpReward,
       quests: {
-        ...user.quests,
-        claimedIds: [...user.quests.claimedIds, questId],
+        ...prev.quests,
+        claimedIds: [...prev.quests.claimedIds, questId],
       },
-    };
-    persistUser(nextUser);
+    }));
   };
 
   const handleUnlockMysteryReward = () => {
-    if (!user) return { message: '+25 XP thưởng!', xpBonus: 25 };
+    const current = userRef.current;
+    if (!current) return { message: '+25 XP thưởng!', xpBonus: 25 };
 
-    const lockedCats = CAT_COLLECTION.filter((c) => !user.unlockedCats.includes(c.id));
+    const lockedCats = CAT_COLLECTION.filter((c) => !current.unlockedCats.includes(c.id));
     const roll = Math.random();
 
     if (lockedCats.length > 0 && roll < 0.55) {
       const picked = lockedCats[Math.floor(Math.random() * lockedCats.length)];
-      const nextUser = {
-        ...user,
-        xp: user.xp + 30,
-        unlockedCats: [...user.unlockedCats, picked.id],
-      };
-      persistUser(nextUser);
+      applyUserUpdate((prev) => ({
+        ...prev,
+        xp: prev.xp + 30,
+        unlockedCats: Array.from(new Set([...prev.unlockedCats, picked.id])),
+      }));
       return {
         message: `Bạn vừa mở khóa chú mèo "${picked.name}" (${picked.bio}) +30 XP!`,
         xpBonus: 30,
@@ -162,20 +178,18 @@ export function App() {
     }
 
     if (roll < 0.8) {
-      const nextUser = {
-        ...user,
-        xp: user.xp + 25,
-        streakFreezes: user.streakFreezes + 1,
-      };
-      persistUser(nextUser);
+      applyUserUpdate((prev) => ({
+        ...prev,
+        xp: prev.xp + 25,
+        streakFreezes: prev.streakFreezes + 1,
+      }));
       return {
         message: 'Nhận được +1 Khiên bảo vệ Streak 🛡️ và +25 XP!',
         xpBonus: 25,
       };
     }
 
-    const nextUser = { ...user, xp: user.xp + 50 };
-    persistUser(nextUser);
+    applyUserUpdate((prev) => ({ ...prev, xp: prev.xp + 50 }));
     return {
       message: 'Kho báu Sakura! Nhận ngay +50 XP nhân đôi niềm vui 🌸',
       xpBonus: 50,
@@ -199,6 +213,7 @@ export function App() {
         onToggleTheme={() => setGuestTheme((t) => (t === 'light' ? 'dark' : 'light'))}
         onAuthenticated={(loggedUser) => {
           soundEngine.enabled = loggedUser.sfxEnabled;
+          userRef.current = loggedUser;
           setUser(loggedUser);
           setTab('home');
         }}
@@ -415,7 +430,7 @@ export function App() {
               distractorPool={vocabData}
               user={user}
               initialTopic={activeLesson ? 'all' : navTopic}
-              initialMinFreq={activeLesson ? 0 : (navMinFreq || 3)}
+              initialMinFreq={activeLesson ? 0 : navMinFreq}
               onRateWord={handleRateWord}
               onComboChange={setLiveCombo}
             />
@@ -452,11 +467,14 @@ export function App() {
               syncStatus={syncStatus}
               onUpdateUser={persistUser}
               onSyncNow={async () => {
-                const merged = await storageService.syncNow(user);
+                const latest = userRef.current ?? user;
+                const merged = await storageService.syncNow(latest);
+                userRef.current = merged;
                 setUser(merged);
               }}
               onLogout={() => {
                 storageService.logout();
+                userRef.current = null;
                 setUser(null);
               }}
             />

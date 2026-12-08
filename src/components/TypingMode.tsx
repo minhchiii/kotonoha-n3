@@ -3,7 +3,7 @@ import confetti from 'canvas-confetti';
 import { Volume2, Lightbulb, Flame, ArrowRight, RotateCcw } from 'lucide-react';
 import { Rating, TopicId, UserProfile, VocabEntry } from '../types';
 import { TOPICS } from '../data/topics';
-import { buildStudySession } from '../services/srs';
+import { buildStudySession, evaluateWordReview, StudyQueueMode } from '../services/srs';
 import {
   findKanjiCandidates,
   hiraganaToKatakana,
@@ -41,6 +41,10 @@ export const TypingMode: React.FC<Props> = ({
     return Array.from(map.values());
   }, [vocab, dictionary]);
 
+  const progressRef = useRef(user.progress);
+  progressRef.current = user.progress;
+  const completedTypingRef = useRef<Set<number>>(new Set());
+
   const [topic, setTopic] = useState<TopicId | 'all'>('all');
   const [inputMode, setInputMode] = useState<'hiragana' | 'katakana' | 'kanji'>('hiragana');
   const [queue, setQueue] = useState<VocabEntry[]>(() =>
@@ -55,6 +59,10 @@ export const TypingMode: React.FC<Props> = ({
   const [correctCount, setCorrectCount] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const isComposingRef = useRef(false);
+  // True only when a real Japanese IME (MS-IME, Gboard Japanese, iOS Kana) is composing kana/kanji
+  const jpImeRef = useRef(false);
+  const [jpImeActive, setJpImeActive] = useState(false);
+  const [focused, setFocused] = useState(false);
 
   const current = queue[idx];
   const isDone = queue.length > 0 && idx >= queue.length;
@@ -65,8 +73,16 @@ export const TypingMode: React.FC<Props> = ({
     }
   }, [idx, status]);
 
-  const restart = (t = topic) => {
-    const cards = buildStudySession(vocab, user.progress, { limit: 10, topic: t, mode: 'smart' });
+  const restart = (t = topic, queueMode: StudyQueueMode = 'smart') => {
+    if (queueMode === 'cram') {
+      completedTypingRef.current.clear();
+    }
+    const cards = buildStudySession(vocab, progressRef.current, {
+      limit: 10,
+      topic: t,
+      mode: queueMode,
+      excludeIds: queueMode === 'cram' ? undefined : completedTypingRef.current,
+    });
     setQueue(cards);
     setIdx(0);
     setInput('');
@@ -131,21 +147,40 @@ export const TypingMode: React.FC<Props> = ({
 
   const handleCompositionStart = () => {
     isComposingRef.current = true;
+    jpImeRef.current = false;
+    setJpImeActive(false);
+  };
+
+  const handleCompositionUpdate = (e: React.CompositionEvent<HTMLInputElement>) => {
+    // Mobile Latin keyboards (Gboard, Samsung, macOS/iOS Telex) also "compose" each word until Space.
+    // Only treat it as a Japanese IME if the composing text actually contains kana/kanji.
+    if (/[\u3040-\u30ff\u4e00-\u9faf]/.test(e.data || '')) {
+      jpImeRef.current = true;
+      setJpImeActive(true);
+    }
   };
 
   const handleCompositionEnd = (e: React.CompositionEvent<HTMLInputElement>) => {
     isComposingRef.current = false;
     const val = e.currentTarget.value;
-    // If user used an OS Japanese IME to commit Kanji/Kana, keep it intact; only convert leftover ASCII
-    if (/^[a-z'-]+$/i.test(val)) {
-      setInput(convertValue(val, inputMode, false));
-    } else {
+    if (jpImeRef.current) {
+      // Real Japanese IME committed Kanji/Kana -> keep exactly as typed
       setInput(val);
+    } else {
+      // Latin keyboard finished a word -> commit the romaji conversion into the real value
+      setInput(convertValue(val, inputMode, false));
     }
+    jpImeRef.current = false;
+    setJpImeActive(false);
   };
 
+  // Live kana preview shown on top of the input so conversion appears on EVERY keystroke,
+  // even while a mobile keyboard keeps the word in "composing" state (no need to press Space).
+  const overlayActive = status === 'idle' && !jpImeActive && input.length > 0;
+  const liveDisplay = overlayActive ? convertValue(input, inputMode, false) : '';
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing || isComposingRef.current) {
+    if (jpImeRef.current) {
       if (e.key === 'Enter') e.preventDefault();
       return;
     }
@@ -175,7 +210,8 @@ export const TypingMode: React.FC<Props> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isComposingRef.current) return;
+    if (jpImeRef.current) return;
+    isComposingRef.current = false;
     if (!current) return;
 
     if (status !== 'idle') {
@@ -194,12 +230,21 @@ export const TypingMode: React.FC<Props> = ({
       setCorrectCount((c) => c + 1);
       setStatus('correct');
       soundEngine.playCorrect(nextCombo);
+      completedTypingRef.current.add(current.id);
+      progressRef.current = {
+        ...progressRef.current,
+        [current.id]: evaluateWordReview(progressRef.current[current.id], current.id, 'easy'),
+      };
       onRateWord(current.id, 'easy', nextCombo >= 5 ? 30 : 20, true);
     } else {
       setCombo(0);
       onComboChange(0);
       setStatus('wrong');
       soundEngine.playWrong();
+      progressRef.current = {
+        ...progressRef.current,
+        [current.id]: evaluateWordReview(progressRef.current[current.id], current.id, 'again'),
+      };
       onRateWord(current.id, 'again', 3, false);
     }
 
@@ -277,7 +322,38 @@ export const TypingMode: React.FC<Props> = ({
         )}
       </div>
 
-      {isDone ? (
+      {queue.length === 0 ? (
+        <div className="bg-[#fffdfb] border border-[#f2dede] rounded-3xl p-8 text-center shadow-sm max-w-xl mx-auto">
+          <div className="text-4xl mb-3">🎉</div>
+          <h3 className="font-display text-2xl text-[#5a3b3b] mb-2">
+            Bạn đã gõ hết từ mới &amp; từ đến hạn hôm nay!
+          </h3>
+          <p className="text-sm text-[#8a6a6a] mb-6 leading-relaxed">
+            Các từ đã thuộc sẽ tạm ẩn theo lịch SRS để nhường chỗ cho từ mới và không bị lặp lại liên tục.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => restart(topic, 'cram')}
+              className="px-5 py-2.5 rounded-2xl bg-[#fff0f2] text-[#d94f6d] font-medium hover:bg-[#ffe3e8] transition border border-[#f8ccd4]"
+            >
+              🔄 Luyện gõ tự do (Cram)
+            </button>
+            {topic !== 'all' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTopic('all');
+                  restart('all', 'smart');
+                }}
+                className="px-5 py-2.5 rounded-2xl bg-[#d94f6d] text-white font-medium hover:bg-[#c43e5c] transition shadow-sm"
+              >
+                🌱 Luyện từ mới toàn kho
+              </button>
+            )}
+          </div>
+        </div>
+      ) : isDone ? (
         <div className="sketch-card rounded-3xl p-8 text-center space-y-4">
           <div className="text-4xl">⌨️✨</div>
           <h2 className="font-display text-3xl font-extrabold">
@@ -323,16 +399,21 @@ export const TypingMode: React.FC<Props> = ({
 
           <div className="space-y-2.5">
             <div className="flex gap-2">
+              <div className="relative flex-1 min-w-0">
               <input
                 ref={inputRef}
                 type="text"
                 value={input}
                 onChange={handleInputChange}
                 onCompositionStart={handleCompositionStart}
+                onCompositionUpdate={handleCompositionUpdate}
                 onCompositionEnd={handleCompositionEnd}
                 onKeyDown={handleKeyDown}
+                onFocus={() => setFocused(true)}
+                onBlur={() => setFocused(false)}
                 autoComplete="off"
                 autoCorrect="off"
+                autoCapitalize="none"
                 spellCheck={false}
                 placeholder={
                   inputMode === 'kanji'
@@ -342,7 +423,9 @@ export const TypingMode: React.FC<Props> = ({
                     : 'Gõ Romaji tự chuyển sang Hiragana (vd: sanka → さんか)...'
                 }
                 disabled={status !== 'idle'}
-                className={`flex-1 px-4 py-3.5 rounded-2xl border-2 font-jp text-xl font-bold text-center focus:outline-none transition-colors ${
+                className={`w-full px-4 py-3.5 rounded-2xl border-2 font-jp text-xl font-bold text-center focus:outline-none transition-colors ${
+                  overlayActive ? 'text-transparent caret-transparent' : ''
+                } ${
                   status === 'correct'
                     ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-200'
                     : status === 'wrong'
@@ -350,6 +433,18 @@ export const TypingMode: React.FC<Props> = ({
                     : 'border-[var(--border-sketch)] bg-[var(--bg-paper)] focus:border-[var(--accent-pink)]'
                 }`}
               />
+              {overlayActive && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center px-4 font-jp text-xl font-bold text-[var(--ink-primary)] overflow-hidden whitespace-nowrap"
+                >
+                  <span>{liveDisplay}</span>
+                  {focused && (
+                    <span className="ml-0.5 inline-block w-[2px] h-6 rounded-full bg-[var(--accent-pink)] animate-pulse" />
+                  )}
+                </div>
+              )}
+              </div>
               {status === 'idle' && (
                 <button
                   type="button"

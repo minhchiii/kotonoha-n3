@@ -15,10 +15,10 @@ export function addDays(dateStr: string, days: number): string {
 }
 
 /**
- * Evaluates a review with FSRS-inspired stability & user-specified intervals:
+ * Evaluates a review with FSRS-inspired growing intervals:
  * - 'again' (Chưa thuộc): review again immediately (0 days), lowers stability, flags Leech if wrongCount >= 2.
- * - 'good' (Tạm ổn): +2 days interval.
- * - 'easy' (Đã thuộc): +5 days on first mastery, scales exponentially with stability on subsequent reviews.
+ * - 'good' (Tạm ổn): +2 days on first review, scales 1.6x on subsequent reviews (never shrinks an existing longer interval!).
+ * - 'easy' (Đã thuộc): +5 days on first review, scales ~2.2x on subsequent reviews (5 -> 11 -> 24 -> 53 -> 120 days).
  */
 export function evaluateWordReview(
   existing: WordProgress | undefined,
@@ -55,36 +55,39 @@ export function evaluateWordReview(
   }
 
   if (rating === 'good') {
-    const intervalDays = 2;
-    const srsLevel = Math.max(1, prev.srsLevel);
+    const nextLevel = Math.min(8, prev.srsLevel + 1);
+    const intervalDays =
+      prev.srsLevel === 0 || prev.intervalDays < 2
+        ? 2
+        : Math.min(90, Math.max(2, Math.round(prev.intervalDays * 1.6)));
+
     return {
       ...prev,
-      srsLevel,
+      srsLevel: nextLevel,
       intervalDays,
-      stability: Math.max(2, prev.stability * 1.2),
-      difficulty: Math.max(1, prev.difficulty - 0.2),
+      stability: Math.max(2, intervalDays),
+      difficulty: Math.max(1, prev.difficulty - 0.25),
       nextReview: addDays(today, intervalDays),
       lastReviewed: today,
       correctCount: prev.correctCount + 1,
-      isLeech: prev.wrongCount >= 3 && prev.wrongCount > prev.correctCount + 1,
+      isLeech: false,
     };
   }
 
-  // 'easy' -> +5 days base, scaling cleanly with SRS level
-  const nextLevel = Math.min(8, prev.srsLevel + 1);
+  // 'easy' (Đã thuộc) -> +5 days minimum on first mastery, exponential expansion afterwards
+  const nextLevel = Math.min(8, Math.max(2, prev.srsLevel + 1));
+  const growthFactor = 2.0 + Math.max(0, 10 - prev.difficulty) * 0.05;
   const intervalDays =
-    prev.srsLevel === 0
+    prev.srsLevel === 0 || prev.intervalDays < 5
       ? 5
-      : prev.srsLevel === 1
-      ? 5
-      : Math.min(90, Math.round(Math.max(5, prev.intervalDays) * (1.8 + Math.max(0, 10 - prev.difficulty) * 0.08)));
+      : Math.min(180, Math.max(5, Math.round(prev.intervalDays * growthFactor)));
 
   return {
     ...prev,
     srsLevel: nextLevel,
     intervalDays,
     stability: Math.max(5, intervalDays),
-    difficulty: Math.max(1, prev.difficulty - 0.5),
+    difficulty: Math.max(1, prev.difficulty - 0.6),
     nextReview: addDays(today, intervalDays),
     lastReviewed: today,
     correctCount: prev.correctCount + 1,
@@ -92,9 +95,23 @@ export function evaluateWordReview(
   };
 }
 
+export type StudyQueueMode = 'smart' | 'due' | 'new' | 'leech' | 'cram';
+
+function shuffleArray<T>(items: T[]): T[] {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 /**
- * Interleaved Priority Queue for addictive Flow State (~80-85% success zone):
- * Mixes due SRS reviews (highest urgency/frequency) + new high-frequency words + confidence boosters.
+ * True SRS Study Queue Builder:
+ * - Words with `nextReview > today` (already rated Tạm ổn / Đã thuộc) are NEVER shown in 'smart', 'due', 'new', or 'leech'!
+ * - 'smart' mode guarantees >= 60% brand-new unseen words whenever available + <= 40% due reviews,
+ *   so users continuously progress through new vocabulary without feeling stuck in repeats.
+ * - 'cram' mode allows optional free practice of all words (including mastered ones) in randomized order.
  */
 export function buildStudySession(
   vocab: VocabEntry[],
@@ -103,65 +120,106 @@ export function buildStudySession(
     limit?: number;
     topic?: string;
     minFreq?: number;
-    mode?: 'smart' | 'due' | 'new' | 'leech';
+    mode?: StudyQueueMode;
+    excludeIds?: Set<number>;
   } = {}
 ): VocabEntry[] {
   const today = getTodayStr();
-  const limit = options.limit ?? 15;
+  const limit = options.limit ?? 12;
+  const mode = options.mode ?? 'smart';
+  const exclude = options.excludeIds;
 
   const filtered = vocab.filter((v) => {
+    if (exclude && exclude.has(v.id)) return false;
     if (options.topic && options.topic !== 'all' && v.topic !== options.topic) return false;
     if (options.minFreq && v.frequency < options.minFreq) return false;
     return true;
   });
 
-  const dueWords: VocabEntry[] = [];
+  if (mode === 'cram') {
+    // Free review: shuffle, slightly favoring lower srsLevel / earlier nextReview
+    const shuffled = shuffleArray(filtered);
+    shuffled.sort((a, b) => {
+      const lvA = progress[a.id]?.srsLevel ?? 0;
+      const lvB = progress[b.id]?.srsLevel ?? 0;
+      return lvA - lvB;
+    });
+    return shuffled.slice(0, limit);
+  }
+
   const newWords: VocabEntry[] = [];
-  const leechWords: VocabEntry[] = [];
-  const masteredWords: VocabEntry[] = [];
+  const dueLeeches: VocabEntry[] = [];
+  const dueWords: VocabEntry[] = [];
+  const allLeeches: VocabEntry[] = [];
 
   for (const w of filtered) {
     const p = progress[w.id];
     if (!p) {
       newWords.push(w);
-    } else if (p.isLeech) {
-      leechWords.push(w);
-    } else if (p.nextReview <= today) {
-      dueWords.push(w);
-    } else {
-      masteredWords.push(w);
+      continue;
+    }
+
+    if (p.isLeech) {
+      allLeeches.push(w);
+    }
+
+    // Strict due date check: NEVER pull words scheduled for future days!
+    if (p.nextReview <= today) {
+      if (p.isLeech) {
+        dueLeeches.push(w);
+      } else {
+        dueWords.push(w);
+      }
     }
   }
 
-  // Always prioritize higher frequency first (Pareto 80/20)
-  const sortByFreq = (a: VocabEntry, b: VocabEntry) => b.frequency - a.frequency || a.id - b.id;
-  dueWords.sort(sortByFreq);
-  newWords.sort(sortByFreq);
-  leechWords.sort(sortByFreq);
+  // Sort new words by exam frequency descending, with slight random tie-breaking within same frequency
+  const shuffledNew = shuffleArray(newWords);
+  shuffledNew.sort((a, b) => b.frequency - a.frequency);
 
-  if (options.mode === 'leech') return leechWords.slice(0, limit);
-  if (options.mode === 'due') return [...leechWords, ...dueWords].slice(0, limit);
-  if (options.mode === 'new') return newWords.slice(0, limit);
-
-  // Smart Interleaved Mix: leeches + due reviews + new high-freq + 1-2 confidence boosters
-  const session: VocabEntry[] = [];
-  const pushUnique = (item: VocabEntry) => {
-    if (!session.some((s) => s.id === item.id)) session.push(item);
+  // Sort due words by most overdue / least recently reviewed first so due reviews rotate fairly
+  const sortDue = (a: VocabEntry, b: VocabEntry) => {
+    const pa = progress[a.id]!;
+    const pb = progress[b.id]!;
+    return (
+      pa.nextReview.localeCompare(pb.nextReview) ||
+      pa.lastReviewed.localeCompare(pb.lastReviewed) ||
+      b.frequency - a.frequency
+    );
   };
+  dueLeeches.sort(sortDue);
+  dueWords.sort(sortDue);
+  allLeeches.sort(sortDue);
 
-  for (const w of leechWords.slice(0, Math.ceil(limit * 0.25))) pushUnique(w);
-  for (const w of dueWords.slice(0, Math.ceil(limit * 0.55))) pushUnique(w);
-  for (const w of newWords) {
-    if (session.length >= limit - (masteredWords.length > 0 ? 1 : 0)) break;
-    pushUnique(w);
-  }
-  if (masteredWords.length > 0 && session.length < limit) {
-    const booster = masteredWords[Math.floor(Math.random() * masteredWords.length)];
-    pushUnique(booster);
-  }
-  for (const w of [...dueWords, ...newWords, ...masteredWords]) {
+  if (mode === 'new') return shuffledNew.slice(0, limit);
+  if (mode === 'due') return [...dueLeeches, ...dueWords].slice(0, limit);
+  if (mode === 'leech') return allLeeches.slice(0, limit);
+
+  // 'smart' mode: 65% new words + 35% due reviews (and if one side has fewer, fill from the other — NEVER from future mastered!)
+  const allDue = [...dueLeeches, ...dueWords];
+  const targetNewCount = Math.ceil(limit * 0.65);
+  const targetDueCount = limit - targetNewCount;
+
+  const pickedNew = shuffledNew.slice(0, targetNewCount);
+  const pickedDue = allDue.slice(0, targetDueCount);
+
+  const session: VocabEntry[] = [...pickedDue, ...pickedNew];
+  const inSession = new Set(session.map((w) => w.id));
+
+  // Top up remaining slots strictly from leftover newWords first, then leftover dueWords
+  for (const w of shuffledNew) {
     if (session.length >= limit) break;
-    pushUnique(w);
+    if (!inSession.has(w.id)) {
+      session.push(w);
+      inSession.add(w.id);
+    }
+  }
+  for (const w of allDue) {
+    if (session.length >= limit) break;
+    if (!inSession.has(w.id)) {
+      session.push(w);
+      inSession.add(w.id);
+    }
   }
 
   return session;
@@ -232,7 +290,6 @@ export function calculateReadinessStats(vocab: VocabEntry[], user: UserProfile):
 
   const readinessPercent = totalWeight > 0 ? Math.round((earnedWeight / totalWeight) * 1000) / 10 : 0;
 
-  // Estimate average pace from last 14 active days
   const historyEntries = Object.values(user.history);
   const recentReviewed = historyEntries
     .slice(-14)
@@ -240,12 +297,10 @@ export function calculateReadinessStats(vocab: VocabEntry[], user: UserProfile):
   const activeDays = Math.max(1, Math.min(14, historyEntries.length));
   const avgWordsPerDay = historyEntries.length > 0 ? Math.max(5, Math.round(recentReviewed / activeDays)) : user.dailyGoal;
 
-  // Target: 75% frequency-weighted readiness (~850 effective points)
   const targetWeight = totalWeight * 0.75;
   let estimatedDaysToPass: number | null = 0;
   if (readinessPercent < 75) {
     const remainingWeight = Math.max(0, targetWeight - earnedWeight);
-    // Average word frequency weight is ~1.95
     estimatedDaysToPass = Math.max(1, Math.ceil(remainingWeight / (avgWordsPerDay * 1.4)));
   }
 
@@ -295,10 +350,9 @@ export function updateStreakAndHistory(user: UserProfile, xpGain: number, review
   } else if (user.lastStudyDate === yesterday) {
     streak += 1;
     if (streak % 7 === 0) {
-      streakFreezes += 1; // Reward a streak freeze every 7 days!
+      streakFreezes += 1;
     }
   } else if (user.lastStudyDate !== null) {
-    // Missed at least 1 day: consume Streak Freeze if missed only 1 day and has shield
     const twoDaysAgo = addDays(today, -2);
     if (user.lastStudyDate === twoDaysAgo && streakFreezes > 0) {
       streakFreezes -= 1;

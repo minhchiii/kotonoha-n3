@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import rawVocab from '../data/n3_vocab.json';
-import { VocabEntry } from '../types';
+import { VocabEntry, WordProgress } from '../types';
 import {
   romajiToHiragana,
   romajiToKatakana,
@@ -16,6 +16,7 @@ import {
   buildStudySession,
   calculateReadinessStats,
   updateStreakAndHistory,
+  getTodayStr,
 } from './srs';
 import { createDefaultUser } from './storage';
 
@@ -139,6 +140,47 @@ describe('SRS Engine & Readiness Stats', () => {
     const stats = calculateReadinessStats(vocab, updated);
     expect(stats.masteredCount).toBe(1);
     expect(stats.readinessPercent).toBeGreaterThan(0);
+  });
+
+  it('excludes words rated good/easy from subsequent smart sessions and grows intervals without shrinking', () => {
+    const today = getTodayStr();
+    const subset = vocab.slice(0, 3);
+    let progress: Record<number, WordProgress> = {};
+
+    // Rate all 3 words in subset as good or easy
+    progress = {
+      ...progress,
+      [subset[0].id]: evaluateWordReview(undefined, subset[0].id, 'good', today),
+      [subset[1].id]: evaluateWordReview(undefined, subset[1].id, 'easy', today),
+      [subset[2].id]: evaluateWordReview(undefined, subset[2].id, 'good', today),
+    };
+
+    for (const w of subset) {
+      expect(progress[w.id].nextReview > today).toBe(true);
+    }
+
+    // Exhausted subset returns [] in smart mode (no repeating mastered cards)
+    const smartQueue = buildStudySession(subset, progress, { limit: 10, mode: 'smart' });
+    expect(smartQueue).toHaveLength(0);
+
+    // Cram mode still lets user freely re-study the subset
+    const cramQueue = buildStudySession(subset, progress, { limit: 10, mode: 'cram' });
+    expect(cramQueue).toHaveLength(3);
+
+    // Rating good on an already-mastered word (srsLevel: 2, intervalDays: 5) grows interval > 5
+    const prevEasy: WordProgress = {
+      ...evaluateWordReview(undefined, subset[1].id, 'easy', today),
+      srsLevel: 2,
+      intervalDays: 5,
+      nextReview: today,
+      correctCount: 2,
+      wrongCount: 0,
+      lastReviewed: today,
+      isLeech: false,
+    };
+    const nextGood = evaluateWordReview(prevEasy, subset[1].id, 'good', today);
+    expect(nextGood.intervalDays).toBeGreaterThan(5);
+    expect(nextGood.nextReview > today).toBe(true);
   });
 });
 

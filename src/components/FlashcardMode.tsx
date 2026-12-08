@@ -1,9 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Volume2, RotateCcw, Sparkles, Flame, Gift } from 'lucide-react';
 import { Rating, TopicId, UserProfile, VocabEntry } from '../types';
 import { TOPICS, TOPIC_MAP } from '../data/topics';
-import { buildStudySession } from '../services/srs';
+import { buildStudySession, evaluateWordReview, StudyQueueMode } from '../services/srs';
 import { soundEngine, speakJapanese } from '../services/soundEffects';
 import { RealPhotoFrame } from './RealPhotoFrame';
 
@@ -28,7 +28,7 @@ export const FlashcardMode: React.FC<Props> = ({
 }) => {
   const [topic, setTopic] = useState<TopicId | 'all'>(initialTopic);
   const [minFreq, setMinFreq] = useState<number>(initialMinFreq);
-  const [mode, setMode] = useState<'smart' | 'due' | 'new' | 'leech'>('smart');
+  const [mode, setMode] = useState<StudyQueueMode>('smart');
   const [queue, setQueue] = useState<VocabEntry[]>([]);
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -37,13 +37,21 @@ export const FlashcardMode: React.FC<Props> = ({
   const [completedCount, setCompletedCount] = useState(0);
   const [mysteryReward, setMysteryReward] = useState<{ message: string; xpBonus: number } | null>(null);
 
+  const progressRef = useRef(user.progress);
+  progressRef.current = user.progress;
+  const completedInSittingRef = useRef<Set<number>>(new Set());
+
   const startSession = useCallback(
-    (t = topic, f = minFreq, m = mode) => {
-      const cards = buildStudySession(vocab, user.progress, {
+    (t = topic, f = minFreq, m: StudyQueueMode = mode) => {
+      if (m === 'cram') {
+        completedInSittingRef.current.clear();
+      }
+      const cards = buildStudySession(vocab, progressRef.current, {
         limit: 12,
         topic: t,
         minFreq: f,
         mode: m,
+        excludeIds: m === 'cram' ? undefined : completedInSittingRef.current,
       });
       setQueue(cards);
       setIndex(0);
@@ -54,13 +62,15 @@ export const FlashcardMode: React.FC<Props> = ({
       setCompletedCount(0);
       setMysteryReward(null);
     },
-    [vocab, user.progress, topic, minFreq, mode, onComboChange]
+    [vocab, topic, minFreq, mode, onComboChange]
   );
 
   useEffect(() => {
     setTopic(initialTopic);
     setMinFreq(initialMinFreq);
-    const cards = buildStudySession(vocab, user.progress, {
+    setMode('smart');
+    completedInSittingRef.current.clear();
+    const cards = buildStudySession(vocab, progressRef.current, {
       limit: 12,
       topic: initialTopic,
       minFreq: initialMinFreq,
@@ -70,7 +80,7 @@ export const FlashcardMode: React.FC<Props> = ({
     setIndex(0);
     setFlipped(false);
     setMysteryReward(null);
-  }, [initialTopic, initialMinFreq]);
+  }, [initialTopic, initialMinFreq, vocab]);
 
   const current = queue[index];
   const isFinished = queue.length > 0 && index >= queue.length;
@@ -109,7 +119,14 @@ export const FlashcardMode: React.FC<Props> = ({
         const feverMult = nextCombo >= 5 ? 2 : 1;
         xpGain = (rating === 'easy' ? 15 : 12) * feverMult;
         soundEngine.playCorrect(nextCombo);
+        completedInSittingRef.current.add(current.id);
       }
+
+      // Update progressRef synchronously so starting the next session immediately sees the new interval!
+      progressRef.current = {
+        ...progressRef.current,
+        [current.id]: evaluateWordReview(progressRef.current[current.id], current.id, rating),
+      };
 
       setCombo(nextCombo);
       onComboChange(nextCombo);
@@ -206,16 +223,17 @@ export const FlashcardMode: React.FC<Props> = ({
           <select
             value={mode}
             onChange={(e) => {
-              const val = e.target.value as 'smart' | 'due' | 'new' | 'leech';
+              const val = e.target.value as StudyQueueMode;
               setMode(val);
               startSession(topic, minFreq, val);
             }}
             className="px-3 py-1.5 rounded-xl text-xs font-bold border border-[var(--border-sketch)] bg-[var(--bg-paper)] text-[var(--ink-primary)]"
           >
-            <option value="smart">✨ Thông minh (Ôn + Mới)</option>
-            <option value="due">⏰ Đến hạn ôn SRS</option>
-            <option value="new">🌱 Chỉ từ mới</option>
+            <option value="smart">✨ Thông minh (Mới + Đến hạn)</option>
+            <option value="new">🌱 Chỉ học từ mới</option>
+            <option value="due">⏰ Chỉ từ đến hạn ôn SRS</option>
             <option value="leech">🩹 Từ hay quên</option>
+            <option value="cram">🔄 Ôn tự do (cả từ đã thuộc)</option>
           </select>
         </div>
 
@@ -253,17 +271,38 @@ export const FlashcardMode: React.FC<Props> = ({
       {queue.length === 0 && (
         <div className="sketch-card rounded-3xl p-8 text-center space-y-3">
           <p className="text-3xl">🎉</p>
-          <h3 className="font-display text-2xl font-bold">Không còn thẻ nào trong bộ lọc này!</h3>
+          <h3 className="font-display text-2xl font-bold">
+            Bạn đã học hết từ mới &amp; từ đến hạn ôn hôm nay trong mục này!
+          </h3>
           <p className="font-hand text-sm text-[var(--ink-muted)]">
-            Bạn hãy thử chuyển sang chế độ "Thông minh" hoặc chọn tất cả chủ đề nhé.
+            Các từ bạn bấm &ldquo;Tạm ổn&rdquo; hoặc &ldquo;Đã thuộc&rdquo; đã được SRS hẹn ngày ôn ở tương lai để không làm phiền bạn.
           </p>
-          <button
-            type="button"
-            onClick={() => startSession('all', 0, 'smart')}
-            className="btn-primary px-5 py-2.5 rounded-xl text-sm font-bold cursor-pointer"
-          >
-            Học bộ thông minh ngay
-          </button>
+          <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('cram');
+                startSession(topic, minFreq, 'cram');
+              }}
+              className="btn-primary px-5 py-2.5 rounded-xl text-sm font-bold cursor-pointer"
+            >
+              🔄 Ôn tự do lại bộ này (Cram)
+            </button>
+            {(topic !== 'all' || minFreq > 0 || mode !== 'smart') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTopic('all');
+                  setMinFreq(0);
+                  setMode('smart');
+                  startSession('all', 0, 'smart');
+                }}
+                className="btn-outline px-5 py-2.5 rounded-xl text-sm font-bold cursor-pointer"
+              >
+                🌱 Học từ mới toàn kho
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -429,7 +468,9 @@ export const FlashcardMode: React.FC<Props> = ({
                 className="py-3 px-3 rounded-2xl border-[1.5px] border-amber-400 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 font-bold text-sm hover:bg-amber-100 transition-colors cursor-pointer"
               >
                 <div>🤔 Tạm ổn</div>
-                <div className="text-[11px] font-normal opacity-80">+2 ngày (2)</div>
+                <div className="text-[11px] font-normal opacity-80">
+                  +{evaluateWordReview(user.progress[current.id], current.id, 'good').intervalDays} ngày (2)
+                </div>
               </button>
               <button
                 type="button"
@@ -437,7 +478,9 @@ export const FlashcardMode: React.FC<Props> = ({
                 className="py-3 px-3 rounded-2xl border-[1.5px] border-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 font-bold text-sm hover:bg-emerald-100 transition-colors cursor-pointer"
               >
                 <div>🤩 Đã thuộc</div>
-                <div className="text-[11px] font-normal opacity-80">+5+ ngày (3)</div>
+                <div className="text-[11px] font-normal opacity-80">
+                  +{evaluateWordReview(user.progress[current.id], current.id, 'easy').intervalDays} ngày (3)
+                </div>
               </button>
             </div>
           ) : (

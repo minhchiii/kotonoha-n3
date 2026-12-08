@@ -15,7 +15,13 @@ export function mergeUserProfiles(local: UserProfile, cloud: UserProfile): UserP
     }
     const localTouch = lp.correctCount + lp.wrongCount;
     const cloudTouch = cp.correctCount + cp.wrongCount;
-    if (lp.lastReviewed > cp.lastReviewed || (lp.lastReviewed === cp.lastReviewed && localTouch > cloudTouch)) {
+    if (
+      lp.lastReviewed > cp.lastReviewed ||
+      (lp.lastReviewed === cp.lastReviewed && localTouch > cloudTouch) ||
+      (lp.lastReviewed === cp.lastReviewed &&
+        localTouch === cloudTouch &&
+        (lp.nextReview > cp.nextReview || lp.srsLevel > cp.srsLevel))
+    ) {
       mergedProgress[id] = lp;
     }
   }
