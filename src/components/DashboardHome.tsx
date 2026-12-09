@@ -2,18 +2,28 @@ import React from 'react';
 import { Flame, Gift, Shield, Sparkles, Target, Calendar } from 'lucide-react';
 import { AppTab, TopicId, UserProfile, VocabEntry } from '../types';
 import { TOPICS } from '../data/topics';
-import { calculateReadinessStats, getTodayStr } from '../services/srs';
+import {
+  calculateReadinessStats,
+  getTodayStr,
+  StudyQueueMode,
+  summarizeSrsDeck,
+} from '../services/srs';
 import { soundEngine } from '../services/soundEffects';
+import { SrsDeckSummaryBar } from './SrsInfoUI';
 
 interface Props {
   user: UserProfile;
   vocab: VocabEntry[];
-  onNavigate: (tab: AppTab, options?: { topic?: TopicId | 'all'; minFreq?: number }) => void;
+  onNavigate: (
+    tab: AppTab,
+    options?: { topic?: TopicId | 'all'; minFreq?: number; mode?: StudyQueueMode }
+  ) => void;
   onClaimQuest: (questId: string, xpReward: number) => void;
 }
 
 export const DashboardHome: React.FC<Props> = ({ user, vocab, onNavigate, onClaimQuest }) => {
   const stats = calculateReadinessStats(vocab, user);
+  const srsSummary = summarizeSrsDeck(vocab, user.progress);
   const today = getTodayStr();
   const quests =
     user.quests.date === today
@@ -80,7 +90,7 @@ export const DashboardHome: React.FC<Props> = ({ user, vocab, onNavigate, onClai
             type="button"
             onClick={() => {
               soundEngine.playTap();
-              onNavigate('quiz', { topic: 'all', minFreq: 3 });
+              onNavigate('quiz', { topic: 'all', minFreq: 0 });
             }}
             className="btn-outline px-7 py-3 rounded-xl font-bold text-base cursor-pointer"
           >
@@ -194,6 +204,13 @@ export const DashboardHome: React.FC<Props> = ({ user, vocab, onNavigate, onClai
           </button>
         </div>
       </section>
+
+      {/* SRS Memory Status Breakdown */}
+      <SrsDeckSummaryBar
+        summary={srsSummary}
+        label="Tổng quan kho trí nhớ SRS"
+        onQuickMode={(mode) => onNavigate('flashcard', { topic: 'all', minFreq: 0, mode })}
+      />
 
       {/* Daily Quests */}
       <section className="sketch-card rounded-2xl p-5">

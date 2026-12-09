@@ -1,11 +1,19 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Volume2, Flame, ArrowRight, RotateCcw } from 'lucide-react';
 import { Rating, TopicId, UserProfile, VocabEntry, WordProgress } from '../types';
 import { TOPICS } from '../data/topics';
-import { buildStudySession, evaluateWordReview } from '../services/srs';
+import {
+  buildStudySession,
+  evaluateWordReview,
+  getRecentModeIds,
+  recordRecentModeIds,
+  StudyQueueMode,
+  summarizeSrsDeck,
+} from '../services/srs';
 import { soundEngine, speakJapanese } from '../services/soundEffects';
 import { RealPhotoFrame } from './RealPhotoFrame';
+import { SrsDeckSummaryBar, WordSrsBadge } from './SrsInfoUI';
 
 type QuizFormat = 'mondai1' | 'mondai2' | 'meaning' | 'mixed';
 
@@ -36,6 +44,11 @@ function shuffle<T>(arr: T[]): T[] {
   return copy;
 }
 
+interface QuizBuildResult {
+  questions: Question[];
+  usedCramFallback: boolean;
+}
+
 function buildQuestionSet(
   vocab: VocabEntry[],
   distractorSource: VocabEntry[],
@@ -43,35 +56,77 @@ function buildQuestionSet(
   format: QuizFormat,
   topic: TopicId | 'all',
   minFreq: number,
+  studyMode: StudyQueueMode = 'smart',
   count = 10,
   excludeIds?: Set<number>
-): Question[] {
-  let chosen = buildStudySession(vocab, progress, {
-    limit: count,
-    topic,
-    minFreq,
-    mode: 'smart',
-    excludeIds,
-  });
+): QuizBuildResult {
+  let chosen: VocabEntry[] = [];
+  let usedCramFallback = false;
 
-  if (chosen.length < count) {
-    const picked = new Set(chosen.map((v) => v.id));
-    const cramCandidates = buildStudySession(vocab, progress, {
-      limit: count * 3,
+  if (studyMode === 'smart') {
+    const sessionOpts = {
+      limit: count,
       topic,
       minFreq,
-      mode: 'cram',
-    }).filter((v) => !picked.has(v.id));
-    const freshCram = cramCandidates.filter((v) => !excludeIds?.has(v.id));
-    const repeatedCram = cramCandidates.filter((v) => excludeIds?.has(v.id));
-    chosen = [...chosen, ...freshCram, ...repeatedCram].slice(0, count);
+      mode: 'smart' as const,
+      newRatio: 0.8,
+      interleave: true,
+      rotateDue: true,
+      includeEarlierStudiedAsOld: true,
+    };
+    chosen = buildStudySession(vocab, progress, {
+      ...sessionOpts,
+      excludeIds,
+    });
+
+    if (chosen.length < count && excludeIds && excludeIds.size > 0) {
+      const picked = new Set(chosen.map((v) => v.id));
+      const moreSmart = buildStudySession(vocab, progress, sessionOpts).filter(
+        (v) => !picked.has(v.id)
+      );
+      chosen = [...chosen, ...moreSmart].slice(0, count);
+    }
+
+    if (chosen.length < count) {
+      usedCramFallback = true;
+      const picked = new Set(chosen.map((v) => v.id));
+      const cramCandidates = buildStudySession(vocab, progress, {
+        limit: Math.max(count * 3, vocab.length),
+        topic,
+        minFreq,
+        mode: 'cram',
+      }).filter((v) => !picked.has(v.id));
+      const freshCram = cramCandidates.filter((v) => !excludeIds?.has(v.id));
+      const repeatedCram = cramCandidates.filter((v) => excludeIds?.has(v.id));
+      chosen = [...chosen, ...freshCram, ...repeatedCram].slice(0, count);
+    }
+
+    if (chosen.length === 0) {
+      chosen = shuffle(vocab).slice(0, count);
+    }
+  } else {
+    chosen = buildStudySession(vocab, progress, {
+      limit: count,
+      topic,
+      minFreq,
+      mode: studyMode,
+      excludeIds: studyMode === 'cram' ? undefined : excludeIds,
+      rotateDue: true,
+    });
+    if (chosen.length < count && studyMode !== 'cram' && excludeIds && excludeIds.size > 0) {
+      const picked = new Set(chosen.map((v) => v.id));
+      const moreMode = buildStudySession(vocab, progress, {
+        limit: count,
+        topic,
+        minFreq,
+        mode: studyMode,
+        rotateDue: true,
+      }).filter((v) => !picked.has(v.id));
+      chosen = [...chosen, ...moreMode].slice(0, count);
+    }
   }
 
-  if (chosen.length === 0) {
-    chosen = shuffle(vocab).slice(0, count);
-  }
-
-  return chosen.map((entry) => {
+  const questions: Question[] = chosen.map((entry): Question => {
     let kind: 'mondai1' | 'mondai2' | 'meaning';
     if (format === 'mixed') {
       const kinds: Array<'mondai1' | 'mondai2' | 'meaning'> =
@@ -131,6 +186,8 @@ function buildQuestionSet(
       ]),
     };
   });
+
+  return { questions, usedCramFallback };
 }
 
 export const QuizMode: React.FC<Props> = ({
@@ -143,24 +200,37 @@ export const QuizMode: React.FC<Props> = ({
   onComboChange,
 }) => {
   const fullDistractors = distractorPool ?? vocab;
+  const recentScope = useMemo(() => `quiz_${user.id}`, [user.id]);
   const progressRef = useRef(user.progress);
   progressRef.current = user.progress;
-  const completedQuizRef = useRef<Set<number>>(new Set());
 
   const [format, setFormat] = useState<QuizFormat>('mixed');
   const [topic, setTopic] = useState<TopicId | 'all'>(initialTopic);
   const [minFreq, setMinFreq] = useState<number>(initialMinFreq);
-  const [questions, setQuestions] = useState<Question[]>(() =>
-    buildQuestionSet(vocab, fullDistractors, user.progress, 'mixed', initialTopic, initialMinFreq)
+  const [studyMode, setStudyMode] = useState<StudyQueueMode>('smart');
+  const [quizState, setQuizState] = useState<QuizBuildResult>(() =>
+    buildQuestionSet(
+      vocab,
+      fullDistractors,
+      user.progress,
+      'mixed',
+      initialTopic,
+      initialMinFreq,
+      'smart',
+      10,
+      getRecentModeIds(`quiz_${user.id}`)
+    )
   );
   const [idx, setIdx] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [score, setScore] = useState(0);
   const [combo, setCombo] = useState(0);
 
+  const questions = quizState.questions;
+
   const restart = useCallback(
-    (f = format, t = topic, mf = minFreq) => {
-      setQuestions(
+    (f = format, t = topic, mf = minFreq, sm: StudyQueueMode = studyMode) => {
+      setQuizState(
         buildQuestionSet(
           vocab,
           fullDistractors,
@@ -168,8 +238,9 @@ export const QuizMode: React.FC<Props> = ({
           f,
           t,
           mf,
+          sm,
           10,
-          completedQuizRef.current
+          sm === 'cram' ? undefined : getRecentModeIds(recentScope)
         )
       );
       setIdx(0);
@@ -178,20 +249,28 @@ export const QuizMode: React.FC<Props> = ({
       setCombo(0);
       onComboChange(0);
     },
-    [vocab, fullDistractors, format, topic, minFreq, onComboChange]
+    [vocab, fullDistractors, format, topic, minFreq, studyMode, recentScope, onComboChange]
   );
 
   useEffect(() => {
-    completedQuizRef.current.clear();
-    restart(format, initialTopic, initialMinFreq);
+    setTopic(initialTopic);
+    setMinFreq(initialMinFreq);
+    setStudyMode('smart');
+    restart(format, initialTopic, initialMinFreq, 'smart');
   }, [initialTopic, initialMinFreq, vocab]);
 
   const current = questions[idx];
-  const isDone = idx >= questions.length;
+  const isDone = questions.length > 0 && idx >= questions.length;
+  const deckSummary = useMemo(
+    () => summarizeSrsDeck(vocab, user.progress, { topic, minFreq }),
+    [vocab, user.progress, topic, minFreq]
+  );
 
   const handleSelect = (opt: { id: number; isCorrect: boolean }) => {
     if (selectedId !== null || !current) return;
     setSelectedId(opt.id);
+
+    recordRecentModeIds(recentScope, [current.entry.id]);
 
     const rating: Rating = opt.isCorrect ? 'good' : 'again';
     progressRef.current = {
@@ -204,7 +283,6 @@ export const QuizMode: React.FC<Props> = ({
     };
 
     if (opt.isCorrect) {
-      completedQuizRef.current.add(current.entry.id);
       const nextCombo = combo + 1;
       setCombo(nextCombo);
       onComboChange(nextCombo);
@@ -279,13 +357,29 @@ export const QuizMode: React.FC<Props> = ({
             onChange={(e) => {
               const val = Number(e.target.value);
               setMinFreq(val);
-              restart(format, topic, val);
+              restart(format, topic, val, studyMode);
             }}
             className="px-3 py-1.5 rounded-xl text-xs font-bold border border-[var(--border-sketch)] bg-[var(--bg-paper)]"
           >
             <option value={0}>Mọi tần suất</option>
             <option value={5}>🔥 Siêu VIP (≥5)</option>
             <option value={3}>⭐ Cốt lõi (≥3)</option>
+          </select>
+
+          <select
+            value={studyMode}
+            onChange={(e) => {
+              const val = e.target.value as StudyQueueMode;
+              setStudyMode(val);
+              restart(format, topic, minFreq, val);
+            }}
+            className="px-3 py-1.5 rounded-xl text-xs font-bold border border-[var(--border-sketch)] bg-[var(--bg-paper)]"
+          >
+            <option value="smart">✨ Thông minh (80% mới + 20% cũ)</option>
+            <option value="new">🌱 Chỉ từ mới</option>
+            <option value="due">⏰ Từ đến hạn ôn</option>
+            <option value="leech">🩹 Từ hay quên</option>
+            <option value="cram">🔄 Ôn tự do (cả từ đã thuộc)</option>
           </select>
         </div>
 
@@ -297,8 +391,58 @@ export const QuizMode: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Done Screen */}
-      {isDone ? (
+      <SrsDeckSummaryBar
+        summary={deckSummary}
+        label="Tiến độ trắc nghiệm mục này"
+        onQuickMode={(m) => {
+          setStudyMode(m);
+          restart(format, topic, minFreq, m);
+        }}
+        compact
+      />
+
+      {quizState.usedCramFallback && questions.length > 0 && (
+        <div className="px-4 py-2 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300/70 text-xs font-bold text-amber-800 dark:text-amber-200 text-center">
+          🎉 Bạn đã hoàn thành hết từ mới &amp; từ đến hạn trong mục này hôm nay — đề đang trộn thêm từ ôn tự do để đủ 10 câu!
+        </div>
+      )}
+
+      {/* Empty State for non-smart filter */}
+      {questions.length === 0 ? (
+        <div className="sketch-card rounded-3xl p-8 text-center space-y-3">
+          <div className="text-4xl">🎉</div>
+          <h3 className="font-display text-2xl font-bold">
+            Không còn từ nào phù hợp trong bộ lọc này hôm nay!
+          </h3>
+          <p className="font-hand text-sm text-[var(--ink-muted)]">
+            Các từ đã thuộc đã được SRS hẹn ngày ôn ở tương lai để không làm phiền bạn.
+          </p>
+          <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setStudyMode('cram');
+                restart(format, topic, minFreq, 'cram');
+              }}
+              className="btn-primary px-5 py-2.5 rounded-xl text-sm font-bold cursor-pointer"
+            >
+              🔄 Ôn tự do (Cram)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTopic('all');
+                setMinFreq(0);
+                setStudyMode('smart');
+                restart(format, 'all', 0, 'smart');
+              }}
+              className="btn-outline px-5 py-2.5 rounded-xl text-sm font-bold cursor-pointer"
+            >
+              ✨ Về chế độ Thông minh
+            </button>
+          </div>
+        </div>
+      ) : isDone ? (
         <div className="sketch-card rounded-3xl p-8 text-center space-y-4">
           <div className="text-4xl">{score >= 8 ? '🏆🌸' : '🐱💪'}</div>
           <h2 className="font-display text-3xl font-extrabold">
@@ -326,7 +470,8 @@ export const QuizMode: React.FC<Props> = ({
           </div>
 
           <div className="text-center py-4 rounded-2xl bg-[var(--bg-paper)] border border-[var(--border-sketch)]">
-            <div className="inline-flex items-center gap-2 mb-2">
+            <div className="inline-flex items-center justify-center flex-wrap gap-2 mb-2">
+              <WordSrsBadge progress={user.progress[current.entry.id]} />
               <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-[var(--accent-peach)] text-[var(--accent-pink)]">
                 🔥 Tần suất thi: {current.entry.frequency} lần
               </span>

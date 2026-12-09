@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AppTab, CustomLesson, UserProfile, VocabEntry } from '../types';
 import { parseLessonText } from '../services/lessonParser';
+import { summarizeSrsDeck } from '../services/srs';
 import { soundEngine } from '../services/soundEffects';
 
 interface Props {
@@ -681,10 +682,9 @@ export const CustomLessonsView: React.FC<Props> = ({
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {lessons.map((lesson) => {
-            const mastered = lesson.words.filter(
-              (w) => (user.progress[w.id]?.srsLevel ?? 0) >= 1
-            ).length;
-            const pct = Math.round((mastered / Math.max(1, lesson.words.length)) * 100);
+            const deck = summarizeSrsDeck(lesson.words, user.progress);
+            const mastered = deck.mastered;
+            const pct = deck.percent;
             return (
               <div
                 key={lesson.id}
@@ -728,7 +728,7 @@ export const CustomLessonsView: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <div className="flex justify-between text-xs font-bold">
                       <span className="text-[var(--ink-muted)]">
                         Đã thuộc: {mastered}/{lesson.words.length} từ
@@ -740,6 +740,17 @@ export const CustomLessonsView: React.FC<Props> = ({
                         className="h-full bg-[var(--accent-pink)] transition-all"
                         style={{ width: `${pct}%` }}
                       />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-[10px] font-bold pt-0.5">
+                      <span className="px-2 py-0.5 rounded-full bg-[var(--bg-paper)] border border-[var(--border-sketch)] text-[var(--ink-muted)]">
+                        🌱 Chưa học: {deck.unseen}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/40 border border-amber-300/70 text-amber-800 dark:text-amber-200">
+                        ⏰ Đến hạn: {deck.dueToday}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300/70 text-emerald-700 dark:text-emerald-300">
+                        📅 Hẹn lịch: {deck.scheduledFuture}
+                      </span>
                     </div>
                   </div>
                 </div>

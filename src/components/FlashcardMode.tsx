@@ -3,15 +3,22 @@ import confetti from 'canvas-confetti';
 import { Volume2, RotateCcw, Sparkles, Flame, Gift } from 'lucide-react';
 import { Rating, TopicId, UserProfile, VocabEntry } from '../types';
 import { TOPICS, TOPIC_MAP } from '../data/topics';
-import { buildStudySession, evaluateWordReview, StudyQueueMode } from '../services/srs';
+import {
+  buildStudySession,
+  evaluateWordReview,
+  StudyQueueMode,
+  summarizeSrsDeck,
+} from '../services/srs';
 import { soundEngine, speakJapanese } from '../services/soundEffects';
 import { RealPhotoFrame } from './RealPhotoFrame';
+import { SrsDeckSummaryBar, WordSrsBadge } from './SrsInfoUI';
 
 interface Props {
   vocab: VocabEntry[];
   user: UserProfile;
   initialTopic?: TopicId | 'all';
   initialMinFreq?: number;
+  initialMode?: StudyQueueMode;
   onRateWord: (wordId: number, rating: Rating, xpEarned: number) => void;
   onComboChange: (combo: number) => void;
   onUnlockMysteryReward: () => { message: string; xpBonus: number };
@@ -22,13 +29,14 @@ export const FlashcardMode: React.FC<Props> = ({
   user,
   initialTopic = 'all',
   initialMinFreq = 0,
+  initialMode = 'smart',
   onRateWord,
   onComboChange,
   onUnlockMysteryReward,
 }) => {
   const [topic, setTopic] = useState<TopicId | 'all'>(initialTopic);
   const [minFreq, setMinFreq] = useState<number>(initialMinFreq);
-  const [mode, setMode] = useState<StudyQueueMode>('smart');
+  const [mode, setMode] = useState<StudyQueueMode>(initialMode);
   const [queue, setQueue] = useState<VocabEntry[]>([]);
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -68,19 +76,19 @@ export const FlashcardMode: React.FC<Props> = ({
   useEffect(() => {
     setTopic(initialTopic);
     setMinFreq(initialMinFreq);
-    setMode('smart');
+    setMode(initialMode);
     completedInSittingRef.current.clear();
     const cards = buildStudySession(vocab, progressRef.current, {
       limit: 12,
       topic: initialTopic,
       minFreq: initialMinFreq,
-      mode: 'smart',
+      mode: initialMode,
     });
     setQueue(cards);
     setIndex(0);
     setFlipped(false);
     setMysteryReward(null);
-  }, [initialTopic, initialMinFreq, vocab]);
+  }, [initialTopic, initialMinFreq, initialMode, vocab]);
 
   const current = queue[index];
   const isFinished = queue.length > 0 && index >= queue.length;
@@ -183,6 +191,11 @@ export const FlashcardMode: React.FC<Props> = ({
 
   const isFever = combo >= 5;
 
+  const deckSummary = useMemo(
+    () => summarizeSrsDeck(vocab, user.progress, { topic, minFreq }),
+    [vocab, user.progress, topic, minFreq]
+  );
+
   return (
     <div className="max-w-2xl mx-auto space-y-5">
       {/* Filter & Combo Bar */}
@@ -252,6 +265,16 @@ export const FlashcardMode: React.FC<Props> = ({
           )}
         </div>
       </div>
+
+      <SrsDeckSummaryBar
+        summary={deckSummary}
+        label="Tiến độ bộ thẻ đang lọc"
+        onQuickMode={(m) => {
+          setMode(m);
+          startSession(topic, minFreq, m);
+        }}
+        compact
+      />
 
       {/* Progress Bar */}
       <div className="space-y-1">
@@ -352,10 +375,13 @@ export const FlashcardMode: React.FC<Props> = ({
             >
               {/* FRONT: Pure Active Recall (no spoiler photo!) */}
               <div className="absolute inset-0 backface-hidden sketch-card rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
-                <div className="flex items-center justify-between gap-2">
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${TOPIC_MAP[current.topic].badgeBg}`}>
-                    {TOPIC_MAP[current.topic].emoji} {TOPIC_MAP[current.topic].label}
-                  </span>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${TOPIC_MAP[current.topic].badgeBg}`}>
+                      {TOPIC_MAP[current.topic].emoji} {TOPIC_MAP[current.topic].label}
+                    </span>
+                    <WordSrsBadge progress={user.progress[current.id]} />
+                  </div>
                   <div className="flex items-center gap-2">
                     <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-[var(--accent-peach)] text-[var(--accent-pink)]">
                       🔥 Xuất hiện {current.frequency} lần
@@ -396,10 +422,13 @@ export const FlashcardMode: React.FC<Props> = ({
 
               {/* BACK: Answer + Real Photo Anchor */}
               <div className="absolute inset-0 backface-hidden rotate-y-180 sketch-card rounded-3xl p-5 sm:p-7 flex flex-col justify-between">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[var(--ink-muted)]">
-                    Từ #{current.id} • Đề thi N3 ({current.frequency} lần)
-                  </span>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-[var(--ink-muted)]">
+                      Từ #{current.id} • Đề thi N3 ({current.frequency} lần)
+                    </span>
+                    <WordSrsBadge progress={user.progress[current.id]} />
+                  </div>
                   <button
                     type="button"
                     onClick={(e) => {

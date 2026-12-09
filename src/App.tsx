@@ -3,7 +3,7 @@ import { Moon, Sun, Volume2, VolumeX, Flame, X, BookOpen, Cloud, Maximize2, Mini
 import rawVocab from './data/n3_vocab.json';
 import { AppTab, Rating, TopicId, UserProfile, VocabEntry } from './types';
 import { CAT_COLLECTION } from './data/topics';
-import { evaluateWordReview, getTodayStr, updateStreakAndHistory } from './services/srs';
+import { evaluateWordReview, getTodayStr, StudyQueueMode, updateStreakAndHistory } from './services/srs';
 import { storageService, SyncStatus } from './services/storage';
 import { soundEngine } from './services/soundEffects';
 import { CatBorderBand, MiniCatAvatar } from './components/CatIllustrations';
@@ -27,6 +27,7 @@ export function App() {
   const [guestTheme, setGuestTheme] = useState<'light' | 'dark'>('light');
   const [navTopic, setNavTopic] = useState<TopicId | 'all'>('all');
   const [navMinFreq, setNavMinFreq] = useState<number>(0);
+  const [navMode, setNavMode] = useState<StudyQueueMode>('smart');
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [liveCombo, setLiveCombo] = useState(0);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>('local');
@@ -111,12 +112,19 @@ export function App() {
 
   const handleNavigate = (
     nextTab: AppTab,
-    options?: { topic?: TopicId | 'all'; minFreq?: number }
+    options?: { topic?: TopicId | 'all'; minFreq?: number; mode?: StudyQueueMode }
   ) => {
     setTab(nextTab);
     setLiveCombo(0);
-    if (options?.topic !== undefined) setNavTopic(options.topic);
-    if (options?.minFreq !== undefined) setNavMinFreq(options.minFreq);
+    if (options) {
+      if (options.topic !== undefined) setNavTopic(options.topic);
+      if (options.minFreq !== undefined) setNavMinFreq(options.minFreq);
+      setNavMode(options.mode ?? 'smart');
+    } else {
+      setNavTopic('all');
+      setNavMinFreq(0);
+      setNavMode('smart');
+    }
   };
 
   const handleRateWord = (
@@ -418,6 +426,7 @@ export function App() {
               user={user}
               initialTopic={activeLesson ? 'all' : navTopic}
               initialMinFreq={activeLesson ? 0 : navMinFreq}
+              initialMode={activeLesson ? 'smart' : navMode}
               onRateWord={handleRateWord}
               onComboChange={setLiveCombo}
               onUnlockMysteryReward={handleUnlockMysteryReward}

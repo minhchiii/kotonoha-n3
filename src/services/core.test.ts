@@ -12,11 +12,14 @@ import { getRealImageForWord } from './realImageService';
 import { parseLessonText } from './lessonParser';
 import { mergeUserProfiles } from './cloudMerge';
 import {
+  addDays,
   evaluateWordReview,
   buildStudySession,
   calculateReadinessStats,
   updateStreakAndHistory,
   getTodayStr,
+  summarizeSrsDeck,
+  formatNextReviewLabel,
 } from './srs';
 import { createDefaultUser } from './storage';
 
@@ -181,6 +184,53 @@ describe('SRS Engine & Readiness Stats', () => {
     const nextGood = evaluateWordReview(prevEasy, subset[1].id, 'good', today);
     expect(nextGood.intervalDays).toBeGreaterThan(5);
     expect(nextGood.nextReview > today).toBe(true);
+  });
+
+  it('builds 80/20 interleaved queues for Quiz/Typing with new words first, 2 old reviews, and accurate SRS summaries', () => {
+    const today = getTodayStr();
+    const yesterday = addDays(today, -1);
+    const subset = vocab.slice(0, 20);
+    // First 4 words studied yesterday (future nextReview), next 2 words mastered today, rest 14 unseen
+    const progress: Record<number, WordProgress> = {
+      [subset[0].id]: evaluateWordReview(undefined, subset[0].id, 'easy', yesterday),
+      [subset[1].id]: evaluateWordReview(undefined, subset[1].id, 'easy', yesterday),
+      [subset[2].id]: evaluateWordReview(undefined, subset[2].id, 'good', yesterday),
+      [subset[3].id]: evaluateWordReview(undefined, subset[3].id, 'again', yesterday), // due today
+      [subset[4].id]: evaluateWordReview(undefined, subset[4].id, 'easy', today), // mastered today (never repeat)
+      [subset[5].id]: evaluateWordReview(undefined, subset[5].id, 'good', today), // mastered today (never repeat)
+    };
+
+    const summary = summarizeSrsDeck(subset, progress, { today });
+    expect(summary.total).toBe(20);
+    expect(summary.mastered).toBe(5);
+    expect(summary.scheduledFuture).toBe(5);
+    expect(summary.dueToday).toBe(1);
+    expect(summary.unseen).toBe(14);
+
+    expect(formatNextReviewLabel(undefined, today).status).toBe('new');
+    expect(formatNextReviewLabel(progress[subset[3].id], today).status).toBe('due');
+    expect(formatNextReviewLabel(progress[subset[4].id], today).status).toBe('scheduled');
+
+    const session = buildStudySession(subset, progress, {
+      limit: 10,
+      mode: 'smart',
+      newRatio: 0.8,
+      interleave: true,
+      rotateDue: true,
+      includeEarlierStudiedAsOld: true,
+    });
+    expect(session).toHaveLength(10);
+
+    const newCount = session.filter((w) => !progress[w.id]).length;
+    const oldCount = session.filter((w) => Boolean(progress[w.id])).length;
+    expect(newCount).toBe(8);
+    expect(oldCount).toBe(2);
+    // First question is always a brand-new unseen word when interleaved
+    expect(progress[session[0].id]).toBeUndefined();
+    // Never repeats words learned/mastered TODAY
+    expect(session.some((w) => w.id === subset[4].id || w.id === subset[5].id)).toBe(false);
+    // Includes the due word from yesterday
+    expect(session.some((w) => w.id === subset[3].id)).toBe(true);
   });
 });
 

@@ -1,12 +1,19 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Volume2, Flame, X } from 'lucide-react';
+import { Search, Volume2, Flame, X, HelpCircle } from 'lucide-react';
 import { TopicId, UserProfile, VocabEntry } from '../types';
 import { TOPICS, TOPIC_MAP } from '../data/topics';
-import { addDays, calculateReadinessStats, getTodayStr } from '../services/srs';
+import {
+  addDays,
+  calculateReadinessStats,
+  formatNextReviewLabel,
+  getTodayStr,
+  summarizeSrsDeck,
+} from '../services/srs';
 import { soundEngine, speakJapanese } from '../services/soundEffects';
 import { RealPhotoFrame } from './RealPhotoFrame';
+import { SrsGuideModal, WordSrsBadge } from './SrsInfoUI';
 
-type FilterPreset = 'all' | 'vip5' | 'core3' | 'mastered' | 'learning' | 'leech' | 'unseen';
+type FilterPreset = 'all' | 'vip5' | 'core3' | 'mastered' | 'due' | 'learning' | 'leech' | 'unseen';
 
 interface Props {
   vocab: VocabEntry[];
@@ -19,8 +26,11 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
   const [topic, setTopic] = useState<TopicId | 'all'>('all');
   const [pageSize, setPageSize] = useState(40);
   const [selectedWord, setSelectedWord] = useState<VocabEntry | null>(null);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   const stats = calculateReadinessStats(vocab, user);
+  const srsSummary = summarizeSrsDeck(vocab, user.progress);
+  const today = getTodayStr();
 
   // 28-day activity calendar
   const calendarDays = useMemo(() => {
@@ -41,6 +51,7 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
       if (preset === 'vip5' && v.frequency < 5) return false;
       if (preset === 'core3' && v.frequency < 3) return false;
       if (preset === 'mastered' && (!p || p.srsLevel < 1)) return false;
+      if (preset === 'due' && (!p || p.nextReview > today)) return false;
       if (preset === 'learning' && (!p || p.srsLevel !== 0)) return false;
       if (preset === 'leech' && (!p || !p.isLeech)) return false;
       if (preset === 'unseen' && p) return false;
@@ -51,7 +62,7 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
       }
       return true;
     });
-  }, [vocab, user.progress, search, preset, topic]);
+  }, [vocab, user.progress, search, preset, topic, today]);
 
   const visibleList = filtered.slice(0, pageSize);
 
@@ -60,30 +71,45 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
       {/* Top Progress + 28-Day Streak Heatmap */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="sketch-card rounded-2xl p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold">Tiến độ chinh phục 1.653 từ</h2>
-            <span className="font-display text-xl font-extrabold text-[var(--accent-pink)]">
-              {Math.round((stats.masteredCount / stats.totalWords) * 1000) / 10}%
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-bold">
+              Tiến độ chinh phục {vocab.length.toLocaleString('vi-VN')} từ
+            </h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playTap();
+                  setGuideOpen(true);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-[var(--bg-paper)] border border-[var(--border-sketch)] text-[var(--ink-muted)] hover:text-[var(--accent-pink)] cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                Luật SRS
+              </button>
+              <span className="font-display text-xl font-extrabold text-[var(--accent-pink)]">
+                {Math.round((stats.masteredCount / Math.max(1, stats.totalWords)) * 1000) / 10}%
+              </span>
+            </div>
           </div>
           <div className="h-3 rounded-full bg-[var(--bg-soft)] overflow-hidden">
             <div
               className="h-full bg-[var(--accent-pink)] transition-all"
-              style={{ width: `${(stats.masteredCount / stats.totalWords) * 100}%` }}
+              style={{ width: `${(stats.masteredCount / Math.max(1, stats.totalWords)) * 100}%` }}
             />
           </div>
-          <div className="grid grid-cols-4 gap-2 text-center pt-1">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center pt-1">
             <div className="p-2 rounded-xl bg-[var(--bg-paper)]">
               <div className="font-display text-lg font-bold text-emerald-600 dark:text-emerald-400">
                 {stats.masteredCount}
               </div>
-              <div className="text-[11px] text-[var(--ink-muted)] font-bold">Đã thuộc</div>
+              <div className="text-[11px] text-[var(--ink-muted)] font-bold">Đã thuộc ({srsSummary.scheduledFuture} hẹn lịch)</div>
             </div>
             <div className="p-2 rounded-xl bg-[var(--bg-paper)]">
               <div className="font-display text-lg font-bold text-amber-600 dark:text-amber-400">
-                {stats.learningCount}
+                {stats.dueTodayCount}
               </div>
-              <div className="text-[11px] text-[var(--ink-muted)] font-bold">Đang ôn</div>
+              <div className="text-[11px] text-[var(--ink-muted)] font-bold">Đến hạn ôn</div>
             </div>
             <div className="p-2 rounded-xl bg-[var(--bg-paper)]">
               <div className="font-display text-lg font-bold text-rose-500">
@@ -175,8 +201,9 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
               ['vip5', '🔥 Top ≥5 lần (70)'],
               ['core3', '⭐ Top ≥3 lần (282)'],
               ['mastered', `✅ Đã thuộc (${stats.masteredCount})`],
+              ['due', `⏰ Đến hạn hôm nay (${stats.dueTodayCount})`],
               ['leech', `🩹 Hay quên (${stats.leechCount})`],
-              ['unseen', '🌱 Chưa học'],
+              ['unseen', `🌱 Chưa học (${stats.totalWords - stats.studiedCount})`],
             ] as Array<[FilterPreset, string]>
           ).map(([key, label]) => (
             <button
@@ -234,16 +261,11 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
                 <div className="text-sm font-semibold text-[var(--ink-primary)] truncate">
                   {entry.meaning}
                 </div>
-                <div className="flex items-center gap-2 text-[11px] text-[var(--ink-muted)]">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--ink-muted)]">
                   <span>{topicInfo.emoji} {topicInfo.label}</span>
                   <span>•</span>
                   <span className="font-bold text-[var(--accent-coral)]">🔥 {entry.frequency} lần</span>
-                  {p?.isLeech && <span className="text-rose-500 font-bold">• Hay quên</span>}
-                  {p && p.srsLevel >= 1 && (
-                    <span className="text-emerald-600 dark:text-emerald-400 font-bold">
-                      • Đã thuộc (Lv.{p.srsLevel})
-                    </span>
-                  )}
+                  <WordSrsBadge progress={p} />
                 </div>
               </div>
 
@@ -312,6 +334,22 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
                 </div>
               )}
               <div className="text-lg font-bold pt-1">{selectedWord.meaning}</div>
+              {(() => {
+                const wp = user.progress[selectedWord.id];
+                const labelInfo = formatNextReviewLabel(wp, today);
+                return (
+                  <div className="mt-2 p-2.5 rounded-xl bg-[var(--bg-paper)] border border-[var(--border-sketch)] text-xs space-y-1">
+                    <div className="font-bold text-[var(--ink-primary)]">{labelInfo.badgeText}</div>
+                    <div className="text-[var(--ink-muted)]">{labelInfo.detailText}</div>
+                    {wp && (
+                      <div className="text-[11px] text-[var(--ink-muted)]">
+                        Đúng: <strong className="text-emerald-600">{wp.correctCount}</strong> • Sai:{' '}
+                        <strong className="text-rose-500">{wp.wrongCount}</strong>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             <button
@@ -325,6 +363,8 @@ export const VocabExplorer: React.FC<Props> = ({ vocab, user }) => {
           </div>
         </div>
       )}
+
+      <SrsGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
     </div>
   );
 };

@@ -1,9 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import confetti from 'canvas-confetti';
 import { Volume2, Lightbulb, Flame, ArrowRight, RotateCcw } from 'lucide-react';
-import { Rating, TopicId, UserProfile, VocabEntry } from '../types';
+import { Rating, TopicId, UserProfile, VocabEntry, WordProgress } from '../types';
 import { TOPICS } from '../data/topics';
-import { buildStudySession, evaluateWordReview, StudyQueueMode } from '../services/srs';
+import {
+  buildStudySession,
+  evaluateWordReview,
+  getRecentModeIds,
+  recordRecentModeIds,
+  StudyQueueMode,
+  summarizeSrsDeck,
+} from '../services/srs';
 import {
   findKanjiCandidates,
   hiraganaToKatakana,
@@ -14,6 +21,7 @@ import {
 } from '../services/romaji';
 import { soundEngine, speakJapanese } from '../services/soundEffects';
 import { RealPhotoFrame } from './RealPhotoFrame';
+import { SrsDeckSummaryBar, WordSrsBadge } from './SrsInfoUI';
 
 interface Props {
   vocab: VocabEntry[];
@@ -21,6 +29,39 @@ interface Props {
   user: UserProfile;
   onRateWord: (wordId: number, rating: Rating, xpEarned: number, isTypingCorrect?: boolean) => void;
   onComboChange: (combo: number) => void;
+}
+
+function buildTypingQueue(
+  vocab: VocabEntry[],
+  progress: Record<number, WordProgress>,
+  topic: TopicId | 'all',
+  minFreq: number,
+  queueMode: StudyQueueMode,
+  recentScope: string
+): VocabEntry[] {
+  const recentIds = queueMode === 'cram' ? undefined : getRecentModeIds(recentScope);
+  const baseOpts = {
+    limit: 10,
+    topic,
+    minFreq,
+    mode: queueMode,
+    newRatio: 0.8,
+    interleave: true,
+    rotateDue: true,
+    includeEarlierStudiedAsOld: true,
+  };
+  let cards = buildStudySession(vocab, progress, {
+    ...baseOpts,
+    excludeIds: recentIds,
+  });
+  if (cards.length < 10 && queueMode !== 'cram' && recentIds && recentIds.size > 0) {
+    const picked = new Set(cards.map((v) => v.id));
+    const more = buildStudySession(vocab, progress, baseOpts).filter(
+      (v) => !picked.has(v.id)
+    );
+    cards = [...cards, ...more].slice(0, 10);
+  }
+  return cards;
 }
 
 export const TypingMode: React.FC<Props> = ({
@@ -41,14 +82,16 @@ export const TypingMode: React.FC<Props> = ({
     return Array.from(map.values());
   }, [vocab, dictionary]);
 
+  const recentScope = useMemo(() => `typing_${user.id}`, [user.id]);
   const progressRef = useRef(user.progress);
   progressRef.current = user.progress;
-  const completedTypingRef = useRef<Set<number>>(new Set());
 
   const [topic, setTopic] = useState<TopicId | 'all'>('all');
+  const [minFreq, setMinFreq] = useState<number>(0);
+  const [studyMode, setStudyMode] = useState<StudyQueueMode>('smart');
   const [inputMode, setInputMode] = useState<'hiragana' | 'katakana' | 'kanji'>('hiragana');
   const [queue, setQueue] = useState<VocabEntry[]>(() =>
-    buildStudySession(vocab, user.progress, { limit: 10, mode: 'smart' })
+    buildTypingQueue(vocab, user.progress, 'all', 0, 'smart', `typing_${user.id}`)
   );
   const [idx, setIdx] = useState(0);
   const [input, setInput] = useState('');
@@ -66,6 +109,10 @@ export const TypingMode: React.FC<Props> = ({
 
   const current = queue[idx];
   const isDone = queue.length > 0 && idx >= queue.length;
+  const deckSummary = useMemo(
+    () => summarizeSrsDeck(vocab, user.progress, { topic, minFreq }),
+    [vocab, user.progress, topic, minFreq]
+  );
 
   useEffect(() => {
     if (status === 'idle') {
@@ -73,16 +120,12 @@ export const TypingMode: React.FC<Props> = ({
     }
   }, [idx, status]);
 
-  const restart = (t = topic, queueMode: StudyQueueMode = 'smart') => {
-    if (queueMode === 'cram') {
-      completedTypingRef.current.clear();
-    }
-    const cards = buildStudySession(vocab, progressRef.current, {
-      limit: 10,
-      topic: t,
-      mode: queueMode,
-      excludeIds: queueMode === 'cram' ? undefined : completedTypingRef.current,
-    });
+  const restart = (
+    t = topic,
+    queueMode: StudyQueueMode = studyMode,
+    mf = minFreq
+  ) => {
+    const cards = buildTypingQueue(vocab, progressRef.current, t, mf, queueMode, recentScope);
     setQueue(cards);
     setIdx(0);
     setInput('');
@@ -93,6 +136,13 @@ export const TypingMode: React.FC<Props> = ({
     onComboChange(0);
     setCorrectCount(0);
   };
+
+  useEffect(() => {
+    setTopic('all');
+    setMinFreq(0);
+    setStudyMode('smart');
+    restart('all', 'smart', 0);
+  }, [vocab]);
 
   const convertValue = (val: string, mode = inputMode, finalize = false) => {
     if (mode === 'katakana') return romajiToKatakana(val, finalize);
@@ -223,6 +273,8 @@ export const TypingMode: React.FC<Props> = ({
     const finalized = hasKanji ? input.trim() : convertValue(input, inputMode, true);
     setInput(finalized);
 
+    recordRecentModeIds(recentScope, [current.id]);
+
     if (isJapaneseAnswerMatch(finalized, current)) {
       const nextCombo = combo + 1;
       setCombo(nextCombo);
@@ -230,7 +282,6 @@ export const TypingMode: React.FC<Props> = ({
       setCorrectCount((c) => c + 1);
       setStatus('correct');
       soundEngine.playCorrect(nextCombo);
-      completedTypingRef.current.add(current.id);
       progressRef.current = {
         ...progressRef.current,
         [current.id]: evaluateWordReview(progressRef.current[current.id], current.id, 'easy'),
@@ -278,7 +329,7 @@ export const TypingMode: React.FC<Props> = ({
             onChange={(e) => {
               const val = e.target.value as TopicId | 'all';
               setTopic(val);
-              restart(val);
+              restart(val, studyMode, minFreq);
             }}
             className="px-3 py-1.5 rounded-xl text-xs font-bold border border-[var(--border-sketch)] bg-[var(--bg-paper)]"
           >
@@ -288,6 +339,36 @@ export const TypingMode: React.FC<Props> = ({
                 {t.emoji} {t.label}
               </option>
             ))}
+          </select>
+
+          <select
+            value={minFreq}
+            onChange={(e) => {
+              const val = Number(e.target.value);
+              setMinFreq(val);
+              restart(topic, studyMode, val);
+            }}
+            className="px-3 py-1.5 rounded-xl text-xs font-bold border border-[var(--border-sketch)] bg-[var(--bg-paper)]"
+          >
+            <option value={0}>Mọi tần suất</option>
+            <option value={5}>🔥 Siêu VIP (≥5)</option>
+            <option value={3}>⭐ Cốt lõi (≥3)</option>
+          </select>
+
+          <select
+            value={studyMode}
+            onChange={(e) => {
+              const val = e.target.value as StudyQueueMode;
+              setStudyMode(val);
+              restart(topic, val, minFreq);
+            }}
+            className="px-3 py-1.5 rounded-xl text-xs font-bold border border-[var(--border-sketch)] bg-[var(--bg-paper)]"
+          >
+            <option value="smart">✨ Thông minh (80% mới + 20% cũ)</option>
+            <option value="new">🌱 Chỉ từ mới</option>
+            <option value="due">⏰ Từ đến hạn ôn</option>
+            <option value="leech">🩹 Từ hay quên</option>
+            <option value="cram">🔄 Ôn tự do (cả từ đã thuộc)</option>
           </select>
 
           <div className="inline-flex rounded-xl p-0.5 bg-[var(--bg-soft)] border border-[var(--border-sketch)]">
@@ -322,6 +403,16 @@ export const TypingMode: React.FC<Props> = ({
         )}
       </div>
 
+      <SrsDeckSummaryBar
+        summary={deckSummary}
+        label="Tiến độ luyện gõ mục này"
+        onQuickMode={(m) => {
+          setStudyMode(m);
+          restart(topic, m, minFreq);
+        }}
+        compact
+      />
+
       {queue.length === 0 ? (
         <div className="bg-[#fffdfb] border border-[#f2dede] rounded-3xl p-8 text-center shadow-sm max-w-xl mx-auto">
           <div className="text-4xl mb-3">🎉</div>
@@ -334,19 +425,24 @@ export const TypingMode: React.FC<Props> = ({
           <div className="flex flex-wrap justify-center gap-3">
             <button
               type="button"
-              onClick={() => restart(topic, 'cram')}
-              className="px-5 py-2.5 rounded-2xl bg-[#fff0f2] text-[#d94f6d] font-medium hover:bg-[#ffe3e8] transition border border-[#f8ccd4]"
+              onClick={() => {
+                setStudyMode('cram');
+                restart(topic, 'cram', minFreq);
+              }}
+              className="px-5 py-2.5 rounded-2xl bg-[#fff0f2] text-[#d94f6d] font-medium hover:bg-[#ffe3e8] transition border border-[#f8ccd4] cursor-pointer"
             >
               🔄 Luyện gõ tự do (Cram)
             </button>
-            {topic !== 'all' && (
+            {(topic !== 'all' || minFreq > 0 || studyMode !== 'smart') && (
               <button
                 type="button"
                 onClick={() => {
                   setTopic('all');
-                  restart('all', 'smart');
+                  setMinFreq(0);
+                  setStudyMode('smart');
+                  restart('all', 'smart', 0);
                 }}
-                className="px-5 py-2.5 rounded-2xl bg-[#d94f6d] text-white font-medium hover:bg-[#c43e5c] transition shadow-sm"
+                className="px-5 py-2.5 rounded-2xl bg-[#d94f6d] text-white font-medium hover:bg-[#c43e5c] transition shadow-sm cursor-pointer"
               >
                 🌱 Luyện từ mới toàn kho
               </button>
@@ -373,8 +469,11 @@ export const TypingMode: React.FC<Props> = ({
         </div>
       ) : current ? (
         <form onSubmit={handleSubmit} className="sketch-card rounded-3xl p-6 sm:p-8 space-y-5">
-          <div className="flex items-center justify-between text-xs font-bold text-[var(--ink-muted)]">
-            <span>Từ {idx + 1}/{queue.length} • Gõ Hiragana / Katakana / Kanji</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[var(--ink-muted)]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span>Từ {idx + 1}/{queue.length} • Gõ Hiragana / Katakana / Kanji</span>
+              <WordSrsBadge progress={user.progress[current.id]} />
+            </div>
             <span>🔥 Tần suất: {current.frequency} lần</span>
           </div>
 
