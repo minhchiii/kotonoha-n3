@@ -94,6 +94,87 @@ describe('Romaji to Hiragana Converter', () => {
     expect(isJapaneseAnswerMatch('あんけえと', ankeetoEntry)).toBe(true);
     expect(isJapaneseAnswerMatch('アンケエト', ankeetoEntry)).toBe(true);
   });
+
+  it('keeps n waiting for vowels or y instead of prematurely turning into ん (desktop & mobile live flows)', () => {
+    const typeDesktop = (keys: string, mode: 'hira' | 'kata' = 'hira') => {
+      const steps: string[] = [];
+      let buf = '';
+      for (const k of keys) {
+        buf = mode === 'kata' ? romajiToKatakana(buf + k, false) : romajiToHiragana(buf + k, false);
+        steps.push(buf);
+      }
+      const finalized = mode === 'kata' ? romajiToKatakana(buf, true) : romajiToHiragana(buf, true);
+      return { steps, finalized };
+    };
+
+    const typeMobileComposing = (keys: string, mode: 'hira' | 'kata' = 'hira') => {
+      const liveDisplays: string[] = [];
+      let raw = '';
+      for (const k of keys) {
+        raw += k;
+        liveDisplays.push(
+          mode === 'kata' ? romajiToKatakana(raw, false) : romajiToHiragana(raw, false)
+        );
+      }
+      const committed = mode === 'kata' ? romajiToKatakana(raw, false) : romajiToHiragana(raw, false);
+      const finalized = mode === 'kata' ? romajiToKatakana(committed, true) : romajiToHiragana(committed, true);
+      return { liveDisplays, committed, finalized };
+    };
+
+    // Standalone 'n' stays 'n' while typing, only becoming 'ん' on finalize
+    expect(romajiToHiragana('n', false)).toBe('n');
+    expect(romajiToHiragana('n', true)).toBe('ん');
+    expect(romajiToKatakana('n', false)).toBe('n');
+    expect(romajiToKatakana('n', true)).toBe('ン');
+
+    // n + vowel and niii cases never prematurely turn n into ん
+    expect(typeDesktop('na').steps).toEqual(['n', 'な']);
+    expect(typeDesktop('ni').steps).toEqual(['n', 'に']);
+    expect(typeDesktop('niii').steps).toEqual(['n', 'に', 'にい', 'にいい']);
+    expect(typeDesktop('nu').steps).toEqual(['n', 'ぬ']);
+    expect(typeDesktop('ne').steps).toEqual(['n', 'ね']);
+    expect(typeDesktop('no').steps).toEqual(['n', 'の']);
+
+    expect(typeMobileComposing('na').liveDisplays).toEqual(['n', 'な']);
+    expect(typeMobileComposing('ni').liveDisplays).toEqual(['n', 'に']);
+    expect(typeMobileComposing('niii').liveDisplays).toEqual(['n', 'に', 'にい', 'にいい']);
+    expect(typeMobileComposing('nu').liveDisplays).toEqual(['n', 'ぬ']);
+    expect(typeMobileComposing('ne').liveDisplays).toEqual(['n', 'ね']);
+    expect(typeMobileComposing('no').liveDisplays).toEqual(['n', 'の']);
+
+    // Katakana n + vowel / niii
+    expect(typeDesktop('niii', 'kata').finalized).toBe('ニイイ');
+    expect(typeMobileComposing('niii', 'kata').liveDisplays).toEqual(['n', 'ニ', 'ニイ', 'ニイイ']);
+
+    // n + y combinations (nya, nyu, nyo)
+    expect(typeDesktop('nya').steps).toEqual(['n', 'ny', 'にゃ']);
+    expect(typeDesktop('nyu').steps).toEqual(['n', 'ny', 'にゅ']);
+    expect(typeDesktop('nyo').steps).toEqual(['n', 'ny', 'にょ']);
+    expect(typeMobileComposing('nya').liveDisplays).toEqual(['n', 'ny', 'にゃ']);
+    expect(typeMobileComposing('nyu').liveDisplays).toEqual(['n', 'ny', 'にゅ']);
+    expect(typeMobileComposing('nyo').liveDisplays).toEqual(['n', 'ny', 'にょ']);
+
+    // Standard IME rules for nn, n', and n + consonant
+    expect(typeDesktop('kantan').steps).toEqual(['k', 'か', 'かn', 'かんt', 'かんた', 'かんたn']);
+    expect(typeDesktop('kantan').finalized).toBe('かんたん');
+    expect(typeMobileComposing('kantan').finalized).toBe('かんたん');
+
+    expect(typeDesktop('nihongo').steps).toEqual([
+      'n', 'に', 'にh', 'にほ', 'にほn', 'にほんg', 'にほんご',
+    ]);
+    expect(typeMobileComposing('nihongo').committed).toBe('にほんご');
+
+    expect(romajiToHiragana("hon'ya", false)).toBe('ほんや');
+    expect(romajiToHiragana('hon’ya', false)).toBe('ほんや'); // iOS smart apostrophe
+    expect(romajiToHiragana('nn', false)).toBe('nn');
+    expect(romajiToHiragana('nn', true)).toBe('ん');
+    expect(typeDesktop('nna').steps).toEqual(['n', 'nn', 'んな']);
+    expect(typeMobileComposing('nna').committed).toBe('んな');
+
+    // Trailing space from mobile keyboards shouldn't break final 'n' -> 'ん'
+    expect(romajiToHiragana('nihon ', false)).toBe('にほn ');
+    expect(romajiToHiragana('nihon ', true)).toBe('にほん ');
+  });
 });
 
 describe('Commercial Stock Photo & Custom URL Service', () => {

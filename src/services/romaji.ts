@@ -91,7 +91,9 @@ const VOWELS_OR_Y = new Set(['a', 'i', 'u', 'e', 'o', 'y']);
  * `matcha` -> `まっちゃ`, and Vietnamese Telex recovery.
  */
 export function romajiToHiragana(rawInput: string, finalize = false): string {
-  const text = recoverVietnameseTelex(rawInput).toLowerCase();
+  const text = recoverVietnameseTelex(rawInput)
+    .replace(/[\u2018\u2019]/g, "'")
+    .toLowerCase();
   let result = '';
   let i = 0;
 
@@ -163,8 +165,8 @@ export function romajiToHiragana(rawInput: string, finalize = false): string {
         continue;
       }
 
-      // Trailing single 'n' when finalized (e.g. kantan + Enter -> かんたん)
-      if (!next1 && finalize) {
+      // Trailing single 'n' when finalized (at end or before space/punctuation, e.g. kantan + Enter -> かんたん)
+      if (finalize && (!next1 || !/[a-z]/.test(next1))) {
         result += 'ん';
         i += 1;
         continue;

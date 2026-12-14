@@ -120,6 +120,12 @@ export const TypingMode: React.FC<Props> = ({
     }
   }, [idx, status]);
 
+  const resetCompositionState = () => {
+    isComposingRef.current = false;
+    jpImeRef.current = false;
+    setJpImeActive(false);
+  };
+
   const restart = (
     t = topic,
     queueMode: StudyQueueMode = studyMode,
@@ -129,6 +135,7 @@ export const TypingMode: React.FC<Props> = ({
     setQueue(cards);
     setIdx(0);
     setInput('');
+    resetCompositionState();
     setSelectedCandidateIdx(0);
     setShowHint(false);
     setStatus('idle');
@@ -168,6 +175,7 @@ export const TypingMode: React.FC<Props> = ({
 
   const handleModeSwitch = (nextMode: 'hiragana' | 'katakana' | 'kanji') => {
     soundEngine.playTap();
+    resetCompositionState();
     setInputMode(nextMode);
     if (input && status === 'idle') {
       // Smoothly convert existing kana in the box if switching between Hiragana/Kanji and Katakana
@@ -203,8 +211,8 @@ export const TypingMode: React.FC<Props> = ({
 
   const handleCompositionUpdate = (e: React.CompositionEvent<HTMLInputElement>) => {
     // Mobile Latin keyboards (Gboard, Samsung, macOS/iOS Telex) also "compose" each word until Space.
-    // Only treat it as a Japanese IME if the composing text actually contains kana/kanji.
-    if (/[\u3040-\u30ff\u4e00-\u9faf]/.test(e.data || '')) {
+    // Only treat it as a Japanese IME if the composing text contains kana/kanji or fullwidth IME letters (e.g. MS-IME ｎ).
+    if (/[\u3040-\u30ff\u4e00-\u9faf\uff21-\uff3a\uff41-\uff5a]/.test(e.data || '')) {
       jpImeRef.current = true;
       setJpImeActive(true);
     }
@@ -309,6 +317,7 @@ export const TypingMode: React.FC<Props> = ({
     const nextIdx = idx + 1;
     setIdx(nextIdx);
     setInput('');
+    resetCompositionState();
     setSelectedCandidateIdx(0);
     setShowHint(false);
     setStatus('idle');
@@ -509,7 +518,10 @@ export const TypingMode: React.FC<Props> = ({
                 onCompositionEnd={handleCompositionEnd}
                 onKeyDown={handleKeyDown}
                 onFocus={() => setFocused(true)}
-                onBlur={() => setFocused(false)}
+                onBlur={() => {
+                  setFocused(false);
+                  resetCompositionState();
+                }}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="none"
